@@ -16,19 +16,7 @@ The website holds no data and no passwords. Every request goes to your Apps Scri
 
 ---
 
-## 1. Try it first (demo mode)
-
-Leave `API_URL` empty in `config.js` and open `index.html` (or the GitHub Pages URL). The app runs with sample data kept only in that browser.
-
-| Role   | Username | Password    |
-|--------|----------|-------------|
-| Admin  | `admin`  | `admin123`  |
-| Worker | `karim`  | `worker123` |
-| Worker | `rami`   | `worker123` |
-
----
-
-## 2. Connect your Google Sheet
+## 1. Connect your Google Sheet
 
 ### 2.1 Prepare the sheet
 Open the Google Sheet that holds your users. If you don't have one yet, create a new sheet.
@@ -53,7 +41,7 @@ The app uses these tabs. `setup()` creates any tab or column that is missing, so
 ### 2.2 Add the backend script
 1. In the sheet, go to **Extensions → Apps Script**.
 2. Replace the contents of `Code.gs` with `apps-script/Code.gs` from this repo.
-3. Click **+ → Script** and name the new file `Core`. Paste the contents of `apps-script/Core.gs` into it. (`Core.gs` is identical to `assets/core.js`, because the same rules run in the browser's demo mode.)
+3. Click **+ → Script** and name the new file `Core`. Paste the contents of `apps-script/Core.gs` into it. (`Core.gs` is identical to `assets/core.js`; the browser also uses it for shared helpers.)
 4. Choose the function **`setup`** and click **Run**. Approve the permissions. The script then creates the missing tabs, adds the default settings and, **only if there is no admin user**, creates `admin` / `admin123`.
 5. **Deploy → New deployment → ⚙ → Web app**
    - Execute as: **Me**
@@ -73,7 +61,7 @@ In Apps Script, run **`installMonthlyTrigger`** once. On the 1st of every month 
 
 ---
 
-## 3. Publish on GitHub Pages
+## 2. Publish on GitHub Pages
 1. Create a repository (for example `isp-billing`) and upload every file in this folder (keep the `assets/` folder).
 2. Open **Settings → Pages → Build and deployment**, set **Deploy from a branch**, choose `main` / `(root)`, and save.
 3. The app will be at `https://<your-user>.github.io/isp-billing/`. On phones, use **Add to Home Screen** to open it like an app.
@@ -82,7 +70,7 @@ In Apps Script, run **`installMonthlyTrigger`** once. On the 1st of every month 
 
 ---
 
-## 4. How it works
+## 3. How it works
 
 ### Settings (admin)
 - **Company & receipts**: name, phone, address, currency symbol, receipt size (80 mm thermal / A5 / A4) and footer text.
@@ -112,7 +100,7 @@ Active customers, new customers, monthly recurring revenue, amount billed for th
 
 ---
 
-## 5. Sheet reference
+## 4. Sheet reference
 | Tab | Columns |
 |---|---|
 | Users | Username, Password, Role, FullName, Phone, Areas, Active |
@@ -124,7 +112,7 @@ Active customers, new customers, monthly recurring revenue, amount billed for th
 
 You can read the sheet and filter it freely. Avoid editing IDs, or the `Status` and `CollectedBy` columns, by hand.
 
-## 6. Limits worth knowing
+## 5. Limits worth knowing
 - Google Apps Script answers in about 1–2 seconds per action. That is fine for an office plus a few field workers.
 - The app loads unpaid receipts plus about the last 14 months of history. Older receipts stay in the sheet.
 - Sign-in lasts 12 hours, then the user must sign in again.

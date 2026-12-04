@@ -1,8 +1,6 @@
 /*
  * ISP Billing — core business logic.
- * This exact file runs in two places:
- *   1. In Google Apps Script (copy it into a script file named Core.gs)
- *   2. In the browser, for demo mode and for shared helpers.
+ * Copy this file into Apps Script as Core.gs (keep apps-script/Core.gs identical).
  * It never touches Google Sheets directly; it talks to an "env" adapter:
  *   env.all(table)                -> array of row objects
  *   env.insertMany(table, rows)   -> append rows

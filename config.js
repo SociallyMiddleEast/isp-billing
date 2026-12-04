@@ -1,7 +1,4 @@
-/*
- * Paste your Google Apps Script web-app URL below (it ends with /exec).
- * Leave it empty to run the app in DEMO mode (sample data stored only in your browser).
- */
+/* Google Apps Script web-app URL (ends with /exec). */
 window.APP_CONFIG = {
-  API_URL: ''
+  API_URL: 'https://script.google.com/macros/s/AKfycbwqkHFRpGHC-AFlBDvri30mfkMXozjIArcFSW4uDIWHBGXxwzDfL8sJVPo74euiSVzI/exec'
 };

@@ -3,7 +3,6 @@
   'use strict';
 
   var CFG = window.APP_CONFIG || {};
-  var DEMO = !CFG.API_URL;
   var store = {
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { } },
@@ -104,20 +103,13 @@
   /* ================= API ================= */
   function api(action, payload) {
     busy(true);
-    var p;
-    if (DEMO) {
-      p = new Promise(function (res) { setTimeout(res, 120); }).then(function () {
-        return CORE.handle(DemoEnv, { action: action, payload: payload || {}, token: S.token });
-      });
-    } else {
-      p = fetch(CFG.API_URL, {
+    var p = fetch(CFG.API_URL, {
         method: 'POST', redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // "simple" request: no CORS pre-flight
         body: JSON.stringify({ action: action, payload: payload || {}, token: S.token })
       }).then(function (r) { return r.json(); }, function () {
         return { ok: false, error: 'Cannot reach the server. Check your internet connection.' };
       });
-    }
     return p.then(function (r) {
       busy(false);
       if (!r || !r.ok) {
@@ -158,7 +150,6 @@
       '<label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label>' +
       '<div class="err" id="login-err">' + esc(msg || '') + '</div>' +
       '<button class="btn primary" type="submit">Sign in</button></form>' +
-      (DEMO ? '<div class="demo-note"><b>Demo mode</b> — sample data kept in this browser only.<br>Admin: <code>admin</code> / <code>admin123</code><br>Worker: <code>karim</code> / <code>worker123</code></div>' : '') +
       '</div></div>';
     $('#login-form').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -212,7 +203,7 @@
       '<nav>' + navHtml() + (isAdmin() ? '<a class="nav-item' + (r === 'account' ? ' active' : '') + '" href="#account">' + icon('user') + '<span>My account</span></a>' : '') + '</nav>' +
       '<div class="me"><b>' + esc(S.user.FullName) + '</b>' + (isAdmin() ? 'Administrator' : 'Worker') +
       '<div style="margin-top:8px"><button class="btn sm ghost" data-logout style="color:#dbe7f3;padding-left:0">' + icon('out') + 'Sign out</button></div></div></aside>' +
-      '<div class="main">' + (DEMO ? '<div class="demo-banner">Demo mode — data is stored in this browser only. Connect your Google Sheet in <code>config.js</code> to go live.</div>' : '') +
+      '<div class="main">' + 
       '<div class="topbar"><h2 id="view-title"></h2><span class="spacer"></span><span id="view-actions" class="row-gap"></span>' +
       '<button class="btn sm ghost" data-refresh title="Reload data">' + icon('refresh') + '</button>' +
       (isAdmin() ? '<a class="btn sm ghost mobile-only" href="#account" title="My account">' + icon('user') + '</a>' : '') +
@@ -851,14 +842,12 @@
       '<label class="field">Current password<input type="password" name="oldPassword" autocomplete="current-password" required></label>' +
       '<label class="field">New password (min. 6)<input type="password" name="newPassword" autocomplete="new-password" required></label>' +
       '<div><button class="btn primary">Update password</button></div></form></div>' +
-      (DEMO ? '<div class="card" style="max-width:520px"><h3>Demo data</h3><div class="small muted" style="margin-bottom:10px">Wipe everything in this browser and reload the sample data.</div><button class="btn danger" data-reset>Reset demo</button></div>' : '') +
       '<div style="margin-top:16px"><button class="btn" data-out>' + icon('out') + 'Sign out</button></div>';
     $('#pw-form').onsubmit = function (e) {
       e.preventDefault();
       act('changePassword', formData(e.target), 'Password updated').then(function () { e.target.reset(); });
     };
     $('[data-out]').onclick = function () { logout(); };
-    var r = $('[data-reset]'); if (r) r.onclick = function () { DemoEnv.reset(); logout(); };
   };
 
   /* ================= settings (admin) ================= */
@@ -1022,6 +1011,10 @@
   window.addEventListener('unhandledrejection', function (e) { e.preventDefault(); });
 
   function start() {
+    if (!CFG.API_URL) {
+      $('#app').innerHTML = '<div class="login-wrap"><div class="login-card"><h1>Not configured</h1><p class="muted">Set API_URL in config.js to your Google Apps Script web-app URL.</p></div></div>';
+      return;
+    }
     S.token = store.get('isp-token');
     try { S.user = JSON.parse(store.get('isp-user') || 'null'); } catch (e) { S.user = null; }
     if (!S.token) { S.user = null; return renderLogin(); }
