@@ -1,0 +1,1031 @@
+/* ISP Billing — front end (admin + worker views). Vanilla JS, no build step. */
+(function () {
+  'use strict';
+
+  var CFG = window.APP_CONFIG || {};
+  var DEMO = !CFG.API_URL;
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { } },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) { } }
+  };
+  var S = { token: null, user: null, settings: {}, plans: [], customers: [], receipts: [], users: [], f: {} };
+  var PAGE = 60;
+
+  /* ================= helpers ================= */
+  var ICON = {
+    wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/>',
+    dash: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    receipt: '<path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-1 .7-3-2-3 2-3-2-3 2-3-2z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h15V7"/><circle cx="16" cy="14" r="1.5"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.32.22.66.22 1h.38a2 2 0 1 1 0 4h-.09c-.34 0-.67.08-1 .22z"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+    print: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+    refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>'
+  };
+  function icon(n) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[n] + '</svg>';
+  }
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  var num = CORE.num, str = CORE.str;
+  function money(n) {
+    n = num(n);
+    var s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+    return (n < 0 ? '-' : '') + (S.settings.CurrencySymbol || '$') + s;
+  }
+  function d(iso) { var x = iso ? new Date(iso.length === 10 ? iso + 'T00:00:00' : iso) : null; return x && !isNaN(x) ? x : null; }
+  function fmtDate(iso) { var x = d(iso); return x ? x.getDate() + ' ' + CORE.MONTHS[x.getMonth()].slice(0, 3) + ' ' + x.getFullYear() : ''; }
+  function fmtDT(iso) {
+    var x = d(iso); if (!x) return '';
+    return fmtDate(iso) + ', ' + ('0' + x.getHours()).slice(-2) + ':' + ('0' + x.getMinutes()).slice(-2);
+  }
+  function localMonth(iso) { var x = d(iso); return x ? CORE.monthKey(x) : ''; }
+  function localDay(iso) { var x = d(iso); return x ? CORE.dateKey(x) : ''; }
+  function thisMonth() { return CORE.monthKey(new Date()); }
+  function today() { return CORE.dateKey(new Date()); }
+  function sum(arr, f) { return arr.reduce(function (a, x) { return a + num(f(x)); }, 0); }
+  function isAdmin() { return S.user && S.user.Role === 'admin'; }
+  function plan(id) { return S.plans.filter(function (p) { return p.PlanID === id; })[0]; }
+  function badge(s) { return '<span class="badge ' + esc(String(s).toLowerCase()) + '">' + esc(s) + '</span>'; }
+  function settled(r) { return CORE.isTrue(r.Settled); }
+  function parseConfig(c) { try { return c ? (typeof c === 'object' ? c : JSON.parse(c)) : {}; } catch (e) { return {}; } }
+  function opts(list, sel, blank) {
+    return (blank !== undefined ? '<option value="">' + esc(blank) + '</option>' : '') + list.map(function (o) {
+      var v = typeof o === 'object' ? o.v : o, t = typeof o === 'object' ? o.t : o;
+      return '<option value="' + esc(v) + '"' + (String(v) === String(sel) ? ' selected' : '') + '>' + esc(t) + '</option>';
+    }).join('');
+  }
+  function $(sel, el) { return (el || document).querySelector(sel); }
+  function $$(sel, el) { return Array.prototype.slice.call((el || document).querySelectorAll(sel)); }
+  function on(el, ev, sel, fn) {
+    el.addEventListener(ev, function (e) {
+      var t = e.target.closest(sel);
+      if (t && el.contains(t)) fn(e, t);
+    });
+  }
+  function formData(form) {
+    var o = {};
+    $$('input,select,textarea', form).forEach(function (i) {
+      if (!i.name) return;
+      o[i.name] = i.type === 'checkbox' ? i.checked : i.value;
+    });
+    return o;
+  }
+  function replaceIn(list, key, obj) {
+    for (var i = 0; i < list.length; i++) if (list[i][key] === obj[key]) { list[i] = obj; return; }
+    list.push(obj);
+  }
+
+  var toastTimer;
+  function toast(msg, isErr) {
+    var t = $('#toast');
+    t.textContent = msg; t.className = 'show' + (isErr ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = ''; }, isErr ? 4200 : 2600);
+  }
+  var busyCount = 0;
+  function busy(onOff) {
+    busyCount += onOff ? 1 : -1;
+    var b = $('.busy');
+    if (busyCount > 0 && !b) { b = document.createElement('div'); b.className = 'busy'; document.body.appendChild(b); }
+    if (busyCount <= 0 && b) b.remove();
+  }
+
+  /* ================= API ================= */
+  function api(action, payload) {
+    busy(true);
+    var p;
+    if (DEMO) {
+      p = new Promise(function (res) { setTimeout(res, 120); }).then(function () {
+        return CORE.handle(DemoEnv, { action: action, payload: payload || {}, token: S.token });
+      });
+    } else {
+      p = fetch(CFG.API_URL, {
+        method: 'POST', redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // "simple" request: no CORS pre-flight
+        body: JSON.stringify({ action: action, payload: payload || {}, token: S.token })
+      }).then(function (r) { return r.json(); }, function () {
+        return { ok: false, error: 'Cannot reach the server. Check your internet connection.' };
+      });
+    }
+    return p.then(function (r) {
+      busy(false);
+      if (!r || !r.ok) {
+        var msg = (r && r.error) || 'Something went wrong.';
+        if (/session expired/i.test(msg) && action !== 'login') { logout(true); }
+        throw new Error(msg);
+      }
+      return r.data;
+    }, function (e) { busy(false); throw e; });
+  }
+  function act(action, payload, okMsg) {
+    return api(action, payload).then(function (d) { if (okMsg) toast(okMsg); return d; }, function (e) { toast(e.message, true); throw e; });
+  }
+
+  function loadAll() {
+    return api('bootstrap').then(function (d) {
+      S.user = d.user; S.settings = d.settings; S.plans = d.plans || []; S.receipts = d.receipts || [];
+      S.customers = d.customers || []; S.users = d.users || [];
+      store.set('isp-user', JSON.stringify(S.user));
+      document.title = (S.settings.CompanyName || 'ISP') + ' — Billing';
+    });
+  }
+
+  /* ================= auth ================= */
+  function logout(expired) {
+    S.token = null; S.user = null; store.del('isp-token'); store.del('isp-user');
+    closeModal(); renderLogin(expired ? 'Your session expired. Please sign in again.' : '');
+  }
+
+  function renderLogin(msg) {
+    var company = S.settings.CompanyName || 'Internet Billing';
+    $('#app').innerHTML =
+      '<div class="login-wrap"><div class="login-card">' +
+      '<div class="logo">' + icon('wifi') + '</div>' +
+      '<h1>' + esc(company) + '</h1><div class="muted">Sign in to continue</div>' +
+      '<form id="login-form" autocomplete="on">' +
+      '<label class="field">Username<input name="username" autocomplete="username" autocapitalize="none" required></label>' +
+      '<label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label>' +
+      '<div class="err" id="login-err">' + esc(msg || '') + '</div>' +
+      '<button class="btn primary" type="submit">Sign in</button></form>' +
+      (DEMO ? '<div class="demo-note"><b>Demo mode</b> — sample data kept in this browser only.<br>Admin: <code>admin</code> / <code>admin123</code><br>Worker: <code>karim</code> / <code>worker123</code></div>' : '') +
+      '</div></div>';
+    $('#login-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = formData(e.target), btn = $('button', e.target);
+      btn.disabled = true; $('#login-err').textContent = '';
+      api('login', { username: f.username.trim(), password: f.password }).then(function (d) {
+        S.token = d.token; S.user = d.user;
+        store.set('isp-token', d.token);
+        return loadAll();
+      }).then(function () {
+        location.hash = isAdmin() ? '#dashboard' : '#receipts';
+        render();
+      }).catch(function (err) {
+        btn.disabled = false; $('#login-err').textContent = err.message;
+      });
+    });
+    $('input[name=username]').focus();
+  }
+
+  /* ================= shell & routing ================= */
+  var NAV = {
+    admin: [
+      { id: 'dashboard', label: 'Dashboard', icon: 'dash' },
+      { id: 'receipts', label: 'Receipts', icon: 'receipt' },
+      { id: 'customers', label: 'Customers', icon: 'users' },
+      { id: 'collections', label: 'Collections', icon: 'wallet' },
+      { id: 'settings', label: 'Settings', icon: 'gear' }
+    ],
+    worker: [
+      { id: 'receipts', label: 'Receipts', icon: 'receipt' },
+      { id: 'mine', label: 'My collections', icon: 'wallet' },
+      { id: 'account', label: 'Account', icon: 'user' }
+    ]
+  };
+  var VIEWS = {};
+  function route() {
+    var items = NAV[S.user.Role], h = location.hash.replace('#', '');
+    var ok = items.some(function (i) { return i.id === h; }) || h === 'account';
+    return ok ? h : items[0].id;
+  }
+  function render() {
+    if (!S.user) return renderLogin();
+    var r = route(), items = NAV[S.user.Role];
+    var navHtml = function () {
+      return items.map(function (i) {
+        return '<a class="nav-item' + (i.id === r ? ' active' : '') + '" href="#' + i.id + '">' + icon(i.icon) + '<span>' + esc(i.label) + '</span></a>';
+      }).join('');
+    };
+    $('#app').innerHTML =
+      '<div class="shell"><aside class="side"><div class="brand"><div class="logo">' + icon('wifi') + '</div><span>' + esc(S.settings.CompanyName) + '</span></div>' +
+      '<nav>' + navHtml() + (isAdmin() ? '<a class="nav-item' + (r === 'account' ? ' active' : '') + '" href="#account">' + icon('user') + '<span>My account</span></a>' : '') + '</nav>' +
+      '<div class="me"><b>' + esc(S.user.FullName) + '</b>' + (isAdmin() ? 'Administrator' : 'Worker') +
+      '<div style="margin-top:8px"><button class="btn sm ghost" data-logout style="color:#dbe7f3;padding-left:0">' + icon('out') + 'Sign out</button></div></div></aside>' +
+      '<div class="main">' + (DEMO ? '<div class="demo-banner">Demo mode — data is stored in this browser only. Connect your Google Sheet in <code>config.js</code> to go live.</div>' : '') +
+      '<div class="topbar"><h2 id="view-title"></h2><span class="spacer"></span><span id="view-actions" class="row-gap"></span>' +
+      '<button class="btn sm ghost" data-refresh title="Reload data">' + icon('refresh') + '</button>' +
+      (isAdmin() ? '<a class="btn sm ghost mobile-only" href="#account" title="My account">' + icon('user') + '</a>' : '') +
+      '<button class="btn sm ghost mobile-only" data-logout title="Sign out">' + icon('out') + '</button></div>' +
+      '<div class="content" id="content"></div></div></div>' +
+      '<nav class="bottom-nav">' + navHtml() + '</nav>';
+    $$('[data-logout]').forEach(function (b) { b.onclick = function () { logout(); }; });
+    $('[data-refresh]').onclick = function () { loadAll().then(function () { toast('Data refreshed'); render(); }, function (e) { toast(e.message, true); }); };
+    var v = VIEWS[r];
+    $('#view-actions').innerHTML = '';
+    v($('#content'));
+    window.scrollTo(0, 0);
+  }
+  function setTitle(t, actionsHtml) {
+    $('#view-title').textContent = t;
+    $('#view-actions').innerHTML = actionsHtml || '';
+  }
+  window.addEventListener('hashchange', function () { if (S.user) { closeModal(); render(); } });
+
+  /* ================= modal ================= */
+  function openModal(o) {
+    closeModal();
+    var root = $('#modal-root');
+    root.innerHTML = '<div class="overlay"><div class="modal' + (o.wide ? ' wide' : '') + '" role="dialog" aria-modal="true">' +
+      '<header><h3>' + esc(o.title) + '</h3><button class="btn sm ghost" data-close aria-label="Close">' + icon('x') + '</button></header>' +
+      '<div class="body">' + o.body + '</div>' + (o.footer ? '<footer>' + o.footer + '</footer>' : '') + '</div></div>';
+    var ov = $('.overlay', root);
+    ov.addEventListener('mousedown', function (e) { if (e.target === ov) closeModal(); });
+    $('[data-close]', root).onclick = closeModal;
+    document.addEventListener('keydown', escClose);
+    if (o.mount) o.mount($('.modal', root));
+    return $('.modal', root);
+  }
+  function escClose(e) { if (e.key === 'Escape') closeModal(); }
+  function closeModal() { $('#modal-root').innerHTML = ''; document.removeEventListener('keydown', escClose); }
+  function confirmBox(title, text, okLabel, danger) {
+    return new Promise(function (resolve) {
+      openModal({
+        title: title, body: '<div>' + text + '</div>',
+        footer: '<button class="btn" data-close2>Cancel</button><button class="btn ' + (danger ? 'danger' : 'primary') + '" data-ok>' + esc(okLabel || 'Confirm') + '</button>',
+        mount: function (m) {
+          $('[data-close2]', m).onclick = function () { closeModal(); resolve(false); };
+          $('[data-ok]', m).onclick = function () { closeModal(); resolve(true); };
+        }
+      });
+    });
+  }
+
+  function inputBox(title, label, value, okLabel, danger) {
+    return new Promise(function (resolve) {
+      openModal({
+        title: title, body: '<form id="ib-form"><label class="field">' + esc(label) + '<input id="ib-v" value="' + esc(value) + '"></label></form>',
+        footer: '<button class="btn" data-c>Cancel</button><button class="btn ' + (danger ? 'danger' : 'primary') + '" data-ok>' + esc(okLabel) + '</button>',
+        mount: function (m) {
+          var done = function (v) { closeModal(); resolve(v); };
+          $('[data-c]', m).onclick = function () { done(null); };
+          $('[data-ok]', m).onclick = function () { done($('#ib-v', m).value); };
+          $('#ib-form', m).onsubmit = function (e) { e.preventDefault(); done($('#ib-v', m).value); };
+          $('#ib-v', m).focus();
+        }
+      });
+    });
+  }
+
+  /* ================= receipts (shared) ================= */
+  function receiptHTML(r) {
+    var s = S.settings, paid = r.Status === 'Paid';
+    var row = function (a, b) { return b === '' || b === undefined ? '' : '<div class="r-row"><span>' + esc(a) + '</span><span>' + esc(b) + '</span></div>'; };
+    return '<div class="receipt">' +
+      '<div class="r-head"><b>' + esc(s.CompanyName) + '</b>' + (s.CompanyAddress ? esc(s.CompanyAddress) + '<br>' : '') + (s.CompanyPhone ? 'Tel: ' + esc(s.CompanyPhone) : '') + '</div>' +
+      '<div class="r-title">RECEIPT</div>' +
+      row('Receipt no.', r.ReceiptID) + row('Issued', fmtDate(r.CreatedAt)) +
+      '<div style="height:6px"></div>' +
+      row('Customer', r.CustomerName) + row('Customer ID', r.CustomerID) + row('Phone', r.Phone) + row('Area', r.Area) +
+      '<div style="height:6px"></div>' +
+      row('Package', r.PlanName) + row('Billing', r.Cycle) + row('Period', r.PeriodLabel) +
+      '<div class="r-total">' + row('AMOUNT', money(r.Amount)) + (paid && num(r.AmountPaid) !== num(r.Amount) ? row('Paid', money(r.AmountPaid)) : '') + '</div>' +
+      (paid ? row('Paid on', fmtDT(r.PaidAt)) + row('Method', r.Method) + row('Collected by', r.CollectedByName) +
+        '<span class="r-stamp">PAID</span>' :
+        r.Status === 'Void' ? '<span class="r-stamp unpaid">VOID</span>' : '<span class="r-stamp unpaid">UNPAID</span>') +
+      '<div class="r-foot">' + esc(s.ReceiptFooter || '') + '</div></div>';
+  }
+
+  function printReceipt(r) {
+    var size = (S.settings.ReceiptSize || 'thermal').toLowerCase();
+    var page = size === 'a4' ? 'A4' : size === 'a5' ? 'A5' : '80mm auto';
+    $('#page-size').textContent = '@page { size: ' + page + '; margin: ' + (size === 'thermal' ? '3mm' : '12mm') + '; }';
+    document.body.setAttribute('data-print', size);
+    $('#print-area').innerHTML = receiptHTML(r);
+    setTimeout(function () { window.print(); }, 50);
+  }
+
+  function showReceipt(id) {
+    var r = S.receipts.filter(function (x) { return x.ReceiptID === id; })[0];
+    if (!r) return;
+    var a = isAdmin(), f = '';
+    if (a && r.Status === 'Unpaid') f += '<button class="btn danger sm" data-void>Void</button><button class="btn sm" data-amt>Change amount</button>';
+    if (a && (r.Status === 'Paid' || r.Status === 'Void')) f += '<button class="btn danger sm" data-reopen>' + (r.Status === 'Paid' ? 'Undo payment' : 'Restore') + '</button>';
+    f += '<span class="spacer"></span><button class="btn" data-print>' + icon('print') + 'Print</button>';
+    if (r.Status === 'Unpaid') f += '<button class="btn good" data-collect>' + icon('check') + 'Collect payment</button>';
+    var extra = r.Status === 'Paid' ? '<div class="small muted">' + (settled(r) ? 'Cash handed over to the office on ' + fmtDT(r.SettledAt) + '.' : 'Not yet handed over to the office.') +
+      (r.PaymentNotes ? '<br>Note: ' + esc(r.PaymentNotes) : '') + '</div>' : (r.Status === 'Void' && r.PaymentNotes ? '<div class="small muted">Reason: ' + esc(r.PaymentNotes) + '</div>' : '');
+    openModal({
+      title: 'Receipt ' + r.ReceiptID, body: receiptHTML(r) + extra, footer: f,
+      mount: function (m) {
+        var b = function (s, fn) { var el = $(s, m); if (el) el.onclick = fn; };
+        b('[data-print]', function () { printReceipt(r); });
+        b('[data-collect]', function () { collectDialog(r); });
+        b('[data-reopen]', function () {
+          confirmBox(r.Status === 'Paid' ? 'Undo payment?' : 'Restore receipt?', 'Receipt <b>' + esc(r.ReceiptID) + '</b> will go back to <b>Unpaid</b>' +
+            (r.Status === 'Paid' ? ' and ' + money(r.AmountPaid) + ' will be removed from ' + esc(r.CollectedByName) + '’s collections.' : '.'), 'Yes, continue', true)
+            .then(function (ok) { if (ok) act('reopen', { ReceiptID: r.ReceiptID }, 'Receipt reopened').then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID); }); });
+        });
+        b('[data-void]', function () {
+          inputBox('Void receipt ' + r.ReceiptID, 'Reason (optional)', '', 'Void receipt', true).then(function (reason) {
+          if (reason === null) return showReceipt(r.ReceiptID);
+          act('voidReceipt', { ReceiptID: r.ReceiptID, reason: reason }, 'Receipt voided').then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); closeModal(); render(); });
+          });
+        });
+        b('[data-amt]', function () {
+          inputBox('Change amount — ' + r.ReceiptID, 'New amount', r.Amount, 'Save').then(function (v) {
+            if (v === null) return showReceipt(r.ReceiptID);
+            act('editReceiptAmount', { ReceiptID: r.ReceiptID, Amount: v }, 'Amount updated').then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID); });
+          });
+        });
+      }
+    });
+  }
+
+  function collectDialog(r) {
+    var methods = CORE.list(S.settings.PaymentMethods);
+    if (!methods.length) methods = ['Cash'];
+    openModal({
+      title: 'Collect payment',
+      body: '<div class="kv"><dt>Customer</dt><dd>' + esc(r.CustomerName) + '</dd><dt>Period</dt><dd>' + esc(r.PeriodLabel) + '</dd>' +
+        '<dt>Package</dt><dd>' + esc(r.PlanName) + '</dd><dt>Amount due</dt><dd>' + money(r.Amount) + '</dd></div>' +
+        '<form id="collect-form" class="grid2">' +
+        '<label class="field">Amount received<input name="AmountPaid" inputmode="decimal" value="' + esc(r.Amount) + '" required></label>' +
+        '<label class="field">Method<select name="Method">' + opts(methods, methods[0]) + '</select></label>' +
+        '<label class="field span2">Note (optional)<input name="PaymentNotes" placeholder="e.g. paid by neighbour"></label></form>' +
+        '<div class="small muted">This will be recorded as collected by <b>' + esc(S.user.FullName) + '</b> now.</div>',
+      footer: '<button class="btn" data-cancel>Cancel</button><button class="btn good" data-ok>' + icon('check') + 'Confirm payment received</button>',
+      mount: function (m) {
+        $('[data-cancel]', m).onclick = function () { showReceipt(r.ReceiptID); };
+        var go = function () {
+          var f = formData($('#collect-form', m));
+          var btn = $('[data-ok]', m); btn.disabled = true;
+          act('collect', { ReceiptID: r.ReceiptID, AmountPaid: f.AmountPaid, Method: f.Method, PaymentNotes: f.PaymentNotes }, 'Payment recorded')
+            .then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID); },
+              function () { btn.disabled = false; loadAll().then(render); });
+        };
+        $('[data-ok]', m).onclick = go;
+        $('#collect-form', m).onsubmit = function (e) { e.preventDefault(); go(); };
+      }
+    });
+  }
+
+  VIEWS.receipts = function (el) {
+    var a = isAdmin(), f = S.f;
+    if (f.rStatus === undefined) f.rStatus = 'Unpaid';
+    setTitle('Receipts', a ? '<button class="btn sm" data-gen>' + icon('plus') + '<span>Generate</span></button>' : '');
+    var periods = {};
+    S.receipts.forEach(function (r) { periods[str(r.PeriodStart).slice(0, 7)] = true; });
+    var plist = Object.keys(periods).filter(Boolean).sort().reverse().map(function (k) { return { v: k, t: CORE.monthLabel(k) }; });
+    var areas = {}; S.receipts.forEach(function (r) { if (r.Area) areas[r.Area] = true; });
+    var collectors = {}; S.receipts.forEach(function (r) { if (r.CollectedBy) collectors[r.CollectedBy] = r.CollectedByName || r.CollectedBy; });
+    el.innerHTML =
+      '<div class="toolbar"><input type="search" id="r-q" placeholder="Search name, phone, receipt no." value="' + esc(f.rQ || '') + '">' +
+      '<select id="r-period">' + opts(plist, f.rPeriod || '', 'All periods') + '</select>' +
+      '<select id="r-area">' + opts(Object.keys(areas).sort(), f.rArea || '', 'All areas') + '</select>' +
+      (a ? '<select id="r-who">' + opts(Object.keys(collectors).map(function (k) { return { v: k, t: collectors[k] }; }), f.rWho || '', 'Any collector') + '</select>' : '') +
+      '</div><div class="toolbar"><div class="chips" id="r-status">' +
+      ['Unpaid', 'Paid', 'Void', 'All'].filter(function (s) { return a || s !== 'Void'; }).map(function (s) {
+        return '<button class="chip' + (f.rStatus === s ? ' on' : '') + '" data-s="' + s + '">' + s + '</button>';
+      }).join('') + '</div><span class="spacer"></span><span class="small muted" id="r-sum"></span></div>' +
+      '<div class="list-card"><div class="list-head"><span>Customer</span><span>Package</span><span>Period</span><span class="right">Amount</span><span>Status</span><span></span></div><div class="list" id="r-list"></div></div>';
+    var shown = PAGE;
+    var draw = function () {
+      var q = str(f.rQ).toLowerCase();
+      var rows = S.receipts.filter(function (r) {
+        if (f.rStatus !== 'All' && r.Status !== f.rStatus) return false;
+        if (f.rPeriod && str(r.PeriodStart).slice(0, 7) !== f.rPeriod) return false;
+        if (f.rArea && r.Area !== f.rArea) return false;
+        if (f.rWho && r.CollectedBy !== f.rWho) return false;
+        if (q && (r.CustomerName + ' ' + r.Phone + ' ' + r.ReceiptID + ' ' + r.CustomerID).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      rows.sort(function (x, y) {
+        if (f.rStatus === 'Unpaid') return (x.Area + x.CustomerName + x.PeriodStart).localeCompare(y.Area + y.CustomerName + y.PeriodStart);
+        return (str(y.PaidAt) || y.PeriodStart).localeCompare(str(x.PaidAt) || x.PeriodStart);
+      });
+      $('#r-sum').textContent = rows.length + ' receipt' + (rows.length === 1 ? '' : 's') + ' · ' + money(sum(rows, function (r) { return r.Amount; }));
+      var list = $('#r-list');
+      if (!rows.length) { list.innerHTML = '<div class="empty">No receipts match these filters.</div>'; return; }
+      list.innerHTML = rows.slice(0, shown).map(function (r) {
+        return '<div class="item">' +
+          '<div class="c-who"><div class="name">' + esc(r.CustomerName) + '</div><div class="meta">' + esc([r.Phone, r.Area].filter(Boolean).join(' · ')) + '</div></div>' +
+          '<div class="c-plan"><div>' + esc(r.PlanName) + '</div><div class="meta">' + esc(r.Cycle) + '</div></div>' +
+          '<div class="c-per"><div>' + esc(r.PeriodLabel) + '</div><div class="meta">' + esc(r.ReceiptID) + '</div></div>' +
+          '<div class="amount">' + money(r.Amount) + '</div>' +
+          '<div class="c-st">' + badge(r.Status) + (r.Status === 'Paid' ? '<div class="meta">' + esc(r.CollectedByName) + '</div>' : '') + '</div>' +
+          '<div class="acts"><button class="btn sm" data-view="' + esc(r.ReceiptID) + '">' + icon('print') + 'View</button>' +
+          (r.Status === 'Unpaid' ? '<button class="btn sm good" data-collect="' + esc(r.ReceiptID) + '">' + icon('check') + 'Collect</button>' : '') + '</div></div>';
+      }).join('') + (rows.length > shown ? '<div class="more"><button class="btn sm" data-more>Show more (' + (rows.length - shown) + ' left)</button></div>' : '');
+    };
+    draw();
+    $('#r-q').oninput = function (e) { f.rQ = e.target.value; shown = PAGE; draw(); };
+    $('#r-period').onchange = function (e) { f.rPeriod = e.target.value; draw(); };
+    $('#r-area').onchange = function (e) { f.rArea = e.target.value; draw(); };
+    if (a) $('#r-who').onchange = function (e) { f.rWho = e.target.value; draw(); };
+    on($('#r-status'), 'click', '[data-s]', function (e, b) {
+      f.rStatus = b.getAttribute('data-s');
+      $$('#r-status .chip').forEach(function (c) { c.classList.toggle('on', c === b); });
+      draw();
+    });
+    on($('#r-list'), 'click', '[data-view]', function (e, b) { showReceipt(b.getAttribute('data-view')); });
+    on($('#r-list'), 'click', '[data-collect]', function (e, b) {
+      collectDialog(S.receipts.filter(function (x) { return x.ReceiptID === b.getAttribute('data-collect'); })[0]);
+    });
+    on($('#r-list'), 'click', '[data-more]', function () { shown += PAGE; draw(); });
+    var g = $('[data-gen]'); if (g) g.onclick = generateDialog;
+  };
+
+  function generateDialog(month) {
+    openModal({
+      title: 'Generate receipts',
+      body: '<div>Creates one receipt for every <b>active</b> customer that is due in the chosen month: monthly customers every month, yearly customers in their start month. Customers who already have a receipt for that period are skipped, so it is safe to run more than once.</div>' +
+        '<label class="field">Month<input type="month" id="gen-month" value="' + esc(typeof month === 'string' ? month : thisMonth()) + '"></label>',
+      footer: '<button class="btn" data-close2>Cancel</button><button class="btn primary" data-ok>Generate</button>',
+      mount: function (m) {
+        $('[data-close2]', m).onclick = closeModal;
+        $('[data-ok]', m).onclick = function () {
+          var mk = $('#gen-month', m).value;
+          act('generateReceipts', { period: mk }).then(function (res) {
+            closeModal();
+            toast(res.created.length + ' receipt(s) created for ' + CORE.monthLabel(mk) + (res.skipped ? ' · ' + res.skipped + ' already existed' : ''));
+            return loadAll().then(render);
+          });
+        };
+      }
+    });
+  }
+
+  /* ================= dashboard ================= */
+  VIEWS.dashboard = function (el) {
+    var f = S.f, mk = f.dMonth || thisMonth();
+    setTitle('Dashboard');
+    var R = S.receipts.filter(function (r) { return r.Status !== 'Void'; });
+    var inPeriod = R.filter(function (r) { return str(r.PeriodStart).slice(0, 7) === mk; });
+    var billed = sum(inPeriod, function (r) { return r.Amount; });
+    var paidOf = inPeriod.filter(function (r) { return r.Status === 'Paid'; });
+    var rate = billed ? Math.round(sum(paidOf, function (r) { return r.Amount; }) / billed * 100) : 0;
+    var cashIn = R.filter(function (r) { return r.Status === 'Paid' && localMonth(r.PaidAt) === mk; });
+    var unpaidAll = R.filter(function (r) { return r.Status === 'Unpaid'; });
+    var held = R.filter(function (r) { return r.Status === 'Paid' && !settled(r); });
+    var active = S.customers.filter(function (c) { return c.Status === 'Active'; });
+    var newC = S.customers.filter(function (c) { return str(c.StartDate).slice(0, 7) === mk; });
+    var mrr = sum(active, function (c) {
+      var p = plan(c.PlanID), price = num(c.CustomPrice) || (p ? num(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
+      return c.Cycle === 'Yearly' ? price / 12 : price;
+    });
+    var kpi = function (label, value, sub) { return '<div class="kpi"><div class="label">' + esc(label) + '</div><div class="value">' + value + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>'; };
+    var notGenerated = mk === thisMonth() && !inPeriod.some(function (r) { return r.Cycle === 'Monthly'; }) && active.some(function (c) { return c.Cycle === 'Monthly'; });
+
+    // per-worker for the month (by payment date)
+    var W = {};
+    S.users.filter(function (u) { return u.Role === 'worker' || cashIn.some(function (r) { return r.CollectedBy === u.Username; }); })
+      .forEach(function (u) { W[u.Username] = { name: u.FullName, n: 0, amt: 0, todayAmt: 0, held: 0 }; });
+    cashIn.forEach(function (r) {
+      var w = W[r.CollectedBy] || (W[r.CollectedBy] = { name: r.CollectedByName || r.CollectedBy, n: 0, amt: 0, todayAmt: 0, held: 0 });
+      w.n++; w.amt += num(r.AmountPaid);
+    });
+    R.forEach(function (r) {
+      if (r.Status !== 'Paid' || !W[r.CollectedBy]) return;
+      if (localDay(r.PaidAt) === today()) W[r.CollectedBy].todayAmt += num(r.AmountPaid);
+      if (!settled(r)) W[r.CollectedBy].held += num(r.AmountPaid);
+    });
+    var wRows = Object.keys(W).map(function (k) { W[k].id = k; return W[k]; }).sort(function (x, y) { return y.amt - x.amt; });
+
+    // per-package
+    var byPlan = {};
+    active.forEach(function (c) { var p = plan(c.PlanID); var n = p ? p.Name : 'Unknown'; byPlan[n] = (byPlan[n] || 0) + 1; });
+    var planRows = Object.keys(byPlan).map(function (k) { return { k: k, v: byPlan[k] }; }).sort(function (x, y) { return y.v - x.v; });
+    var maxPlan = planRows.length ? planRows[0].v : 1;
+
+    el.innerHTML =
+      '<div class="toolbar"><label class="small muted" for="d-month">Month</label><input type="month" id="d-month" value="' + mk + '">' +
+      (notGenerated ? '<span class="spacer"></span><span class="badge unpaid">' + esc(CORE.monthLabel(mk)) + ' receipts not generated yet</span><button class="btn sm primary" data-gen>Generate now</button>' : '') + '</div>' +
+      '<div class="kpis">' +
+      kpi('Active customers', active.length, '+' + newC.length + ' new in ' + CORE.shortMonth(mk)) +
+      kpi('Monthly recurring revenue', money(Math.round(mrr)), 'yearly plans counted ÷ 12') +
+      kpi('Billed for ' + CORE.shortMonth(mk), money(billed), inPeriod.length + ' receipts') +
+      kpi('Collection rate', rate + '%', paidOf.length + ' of ' + inPeriod.length + ' paid') +
+      kpi('Cash collected in ' + CORE.shortMonth(mk), money(sum(cashIn, function (r) { return r.AmountPaid; })), cashIn.length + ' payments (any period)') +
+      kpi('Outstanding (all periods)', money(sum(unpaidAll, function (r) { return r.Amount; })), unpaidAll.length + ' unpaid receipts') +
+      kpi('Cash held by workers', money(sum(held, function (r) { return r.AmountPaid; })), 'not yet handed over') +
+      kpi('Customers by status', S.customers.filter(function (c) { return c.Status === 'Suspended'; }).length + ' / ' + S.customers.filter(function (c) { return c.Status === 'Cancelled'; }).length, 'suspended / cancelled') +
+      '</div>' +
+      '<div class="dash-grid"><div class="card"><h3>Billed vs collected — last 6 months</h3>' +
+      '<div class="legend"><span><i style="background:var(--series-1)"></i>Billed</span><span><i style="background:var(--series-2)"></i>Collected</span></div>' +
+      '<div class="chart" id="chart"></div></div>' +
+      '<div class="card"><h3>Collections by worker — ' + esc(CORE.monthLabel(mk)) + '</h3><div class="table-wrap"><table class="table"><thead><tr><th>Worker</th><th class="right">Payments</th><th class="right">Amount</th><th class="right">Today</th><th class="right">Holding</th></tr></thead><tbody>' +
+      (wRows.length ? wRows.map(function (w) {
+        return '<tr class="click" data-w="' + esc(w.id) + '"><td>' + esc(w.name) + '</td><td class="right num">' + w.n + '</td><td class="right num"><b>' + money(w.amt) + '</b></td><td class="right num">' + money(w.todayAmt) + '</td><td class="right num">' + (w.held ? '<span class="badge held">' + money(w.held) + '</span>' : money(0)) + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="empty">No workers yet.</td></tr>') +
+      '</tbody></table></div></div>' +
+      '<div class="card"><h3>Active customers by package</h3>' + (planRows.length ? planRows.map(function (p) {
+        return '<div class="hbar"><span>' + esc(p.k) + '</span><div class="track"><div class="fill" style="width:' + Math.max(2, p.v / maxPlan * 100) + '%"></div></div><span class="num right">' + p.v + '</span></div>';
+      }).join('') : '<div class="empty">No customers yet.</div>') + '</div>' +
+      '<div class="card"><h3>Latest payments</h3>' + recentPayments(R, 8) + '</div></div>';
+
+    $('#d-month').onchange = function (e) { f.dMonth = e.target.value || thisMonth(); render(); };
+    var g = $('[data-gen]'); if (g) g.onclick = function () { generateDialog(mk); };
+    on(el, 'click', '[data-w]', function (e, t) { S.f.cWho = t.getAttribute('data-w'); location.hash = '#collections'; });
+    on(el, 'click', '[data-view]', function (e, b) { showReceipt(b.getAttribute('data-view')); });
+
+    var months = [];
+    for (var i = 5; i >= 0; i--) months.push(CORE.addMonths(mk, -i));
+    drawBars($('#chart'), months.map(function (m) {
+      return {
+        label: CORE.shortMonth(m).replace(' 20', " '"),
+        full: CORE.monthLabel(m),
+        a: sum(R.filter(function (r) { return str(r.PeriodStart).slice(0, 7) === m; }), function (r) { return r.Amount; }),
+        b: sum(R.filter(function (r) { return r.Status === 'Paid' && localMonth(r.PaidAt) === m; }), function (r) { return r.AmountPaid; })
+      };
+    }));
+  };
+
+  function recentPayments(R, n) {
+    var rows = R.filter(function (r) { return r.Status === 'Paid'; }).sort(function (x, y) { return str(y.PaidAt).localeCompare(str(x.PaidAt)); }).slice(0, n);
+    if (!rows.length) return '<div class="empty">No payments yet.</div>';
+    return '<div class="table-wrap"><table class="table"><tbody>' + rows.map(function (r) {
+      return '<tr class="click" data-view="' + esc(r.ReceiptID) + '"><td><b>' + esc(r.CustomerName) + '</b><div class="small muted">' + esc(r.PeriodLabel) + ' · ' + esc(r.CollectedByName) + '</div></td><td class="right"><b class="num">' + money(r.AmountPaid) + '</b><div class="small muted">' + fmtDT(r.PaidAt) + '</div></td></tr>';
+    }).join('') + '</tbody></table></div>';
+  }
+
+  /** Grouped bar chart (two series), thin bars with rounded data-ends, hover tooltip per month. */
+  function drawBars(el, data) {
+    var W = 560, H = 230, L = 52, B = 26, T = 10, plotW = W - L - 8, plotH = H - B - T;
+    var max = Math.max(1, Math.max.apply(null, data.map(function (x) { return Math.max(x.a, x.b); })));
+    var step = Math.pow(10, Math.floor(Math.log10(max))), nice = Math.ceil(max / step) * step;
+    if (nice / step <= 2) step /= 2;
+    var ticks = []; for (var t = 0; t <= nice + 1e-9; t += step) ticks.push(t);
+    var y = function (v) { return T + plotH - v / nice * plotH; };
+    var gw = plotW / data.length, bw = Math.min(22, gw * 0.28);
+    var bar = function (x, v, color) {
+      var top = y(v), h = T + plotH - top; if (h <= 0) return '';
+      var r = Math.min(4, h, bw / 2);
+      return '<path fill="' + color + '" d="M' + x + ',' + (T + plotH) + 'V' + (top + r) + 'Q' + x + ',' + top + ' ' + (x + r) + ',' + top +
+        'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + top + ' ' + (x + bw) + ',' + (top + r) + 'V' + (T + plotH) + 'Z"/>';
+    };
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Billed versus collected per month">';
+    ticks.forEach(function (tv) {
+      svg += '<line x1="' + L + '" x2="' + (W - 8) + '" y1="' + y(tv) + '" y2="' + y(tv) + '" stroke="' + (tv === 0 ? 'var(--axis)' : 'var(--grid)') + '" stroke-width="1"/>' +
+        '<text x="' + (L - 8) + '" y="' + (y(tv) + 4) + '" text-anchor="end" font-size="11" fill="var(--ink-3)">' + esc(money(tv)) + '</text>';
+    });
+    data.forEach(function (dd, i) {
+      var cx = L + gw * i + gw / 2;
+      svg += bar(cx - bw - 1, dd.a, 'var(--series-1)') + bar(cx + 1, dd.b, 'var(--series-2)');
+      svg += '<text x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle" font-size="11" fill="var(--ink-3)">' + esc(dd.label) + '</text>';
+      svg += '<rect data-i="' + i + '" x="' + (L + gw * i) + '" y="' + T + '" width="' + gw + '" height="' + plotH + '" fill="transparent"/>';
+    });
+    svg += '</svg><div class="tip"></div>';
+    el.innerHTML = svg;
+    var tip = $('.tip', el);
+    $$('rect[data-i]', el).forEach(function (rc) {
+      var show = function () {
+        var dd = data[+rc.getAttribute('data-i')], box = rc.getBoundingClientRect(), host = el.getBoundingClientRect();
+        tip.innerHTML = '<b>' + esc(dd.full) + '</b><br>Billed: ' + money(dd.a) + '<br>Collected: ' + money(dd.b);
+        tip.style.left = (box.left - host.left + box.width / 2) + 'px'; tip.style.top = '8px'; tip.style.display = 'block';
+        $$('rect[data-i]', el).forEach(function (o) { o.setAttribute('fill', o === rc ? 'rgba(15,61,99,.05)' : 'transparent'); });
+      };
+      rc.addEventListener('mouseenter', show); rc.addEventListener('click', show);
+      rc.addEventListener('mouseleave', function () { tip.style.display = 'none'; rc.setAttribute('fill', 'transparent'); });
+    });
+  }
+
+  /* ================= customers ================= */
+  VIEWS.customers = function (el) {
+    var f = S.f;
+    if (!f.cStatus) f.cStatus = 'Active';
+    setTitle('Customers', '<button class="btn sm primary" data-new>' + icon('plus') + '<span>New customer</span></button>');
+    var areas = {}; S.customers.forEach(function (c) { if (c.Area) areas[c.Area] = true; });
+    el.innerHTML = '<div class="toolbar"><input type="search" id="c-q" placeholder="Search name, phone, ID, config…" value="' + esc(f.cQ || '') + '">' +
+      '<select id="c-area">' + opts(Object.keys(areas).sort(), f.cArea || '', 'All areas') + '</select>' +
+      '<select id="c-plan">' + opts(S.plans.map(function (p) { return { v: p.PlanID, t: p.Name }; }), f.cPlan || '', 'All packages') + '</select></div>' +
+      '<div class="toolbar"><div class="chips" id="c-status">' + ['Active', 'Suspended', 'Cancelled', 'All'].map(function (s) {
+        return '<button class="chip' + (f.cStatus === s ? ' on' : '') + '" data-s="' + s + '">' + s + '</button>';
+      }).join('') + '</div><span class="spacer"></span><span class="small muted" id="c-sum"></span>' +
+      '<button class="btn sm" data-csv>' + icon('download') + 'CSV</button></div>' +
+      '<div class="card" style="padding:0"><div class="table-wrap"><table class="table"><thead><tr><th>Customer</th><th>Area</th><th>Package</th><th class="right">Price</th><th class="right">Balance</th><th>Status</th></tr></thead><tbody id="c-body"></tbody></table></div></div>';
+    var current = [];
+    var draw = function () {
+      var q = str(f.cQ).toLowerCase();
+      current = S.customers.filter(function (c) {
+        if (f.cStatus !== 'All' && c.Status !== f.cStatus) return false;
+        if (f.cArea && c.Area !== f.cArea) return false;
+        if (f.cPlan && c.PlanID !== f.cPlan) return false;
+        if (q && (c.FullName + ' ' + c.Phone + ' ' + c.CustomerID + ' ' + c.Address + ' ' + c.Config + ' ' + c.Notes).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      }).sort(function (a, b) { return a.FullName.localeCompare(b.FullName); });
+      var bal = balances();
+      $('#c-sum').textContent = current.length + ' customer' + (current.length === 1 ? '' : 's');
+      $('#c-body').innerHTML = current.length ? current.map(function (c) {
+        var p = plan(c.PlanID), price = num(c.CustomPrice) || (p ? num(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
+        return '<tr class="click" data-c="' + esc(c.CustomerID) + '"><td><b>' + esc(c.FullName) + '</b><div class="small muted">' + esc(c.CustomerID + (c.Phone ? ' · ' + c.Phone : '')) + '</div></td>' +
+          '<td>' + esc(c.Area) + '</td><td>' + esc(p ? p.Name : '—') + '<div class="small muted">' + esc(c.Cycle) + (num(c.CustomPrice) ? ' · custom price' : '') + '</div></td>' +
+          '<td class="right num">' + money(price) + '</td><td class="right num">' + (bal[c.CustomerID] ? '<b style="color:var(--bad)">' + money(bal[c.CustomerID]) + '</b>' : '—') + '</td><td>' + badge(c.Status) + '</td></tr>';
+      }).join('') : '<tr><td colspan="6" class="empty">No customers match. Use “New customer” to add one.</td></tr>';
+    };
+    draw();
+    $('#c-q').oninput = function (e) { f.cQ = e.target.value; draw(); };
+    $('#c-area').onchange = function (e) { f.cArea = e.target.value; draw(); };
+    $('#c-plan').onchange = function (e) { f.cPlan = e.target.value; draw(); };
+    on($('#c-status'), 'click', '[data-s]', function (e, b) {
+      f.cStatus = b.getAttribute('data-s'); $$('#c-status .chip').forEach(function (c) { c.classList.toggle('on', c === b); }); draw();
+    });
+    on($('#c-body'), 'click', '[data-c]', function (e, t) { customerDetail(t.getAttribute('data-c')); });
+    $('[data-new]').onclick = function () { customerForm(null); };
+    $('[data-csv]').onclick = function () {
+      var fields = CORE.list(S.settings.CustomerFields);
+      downloadCSV('customers.csv', ['CustomerID', 'FullName', 'Phone', 'Area', 'Address', 'Package', 'Cycle', 'CustomPrice', 'StartDate', 'Status'].concat(fields).concat(['Notes']),
+        current.map(function (c) {
+          var p = plan(c.PlanID), cfg = parseConfig(c.Config);
+          return [c.CustomerID, c.FullName, c.Phone, c.Area, c.Address, p ? p.Name : '', c.Cycle, c.CustomPrice, c.StartDate, c.Status]
+            .concat(fields.map(function (k) { return cfg[k] || ''; })).concat([c.Notes]);
+        }));
+    };
+  };
+  function balances() {
+    var b = {};
+    S.receipts.forEach(function (r) { if (r.Status === 'Unpaid') b[r.CustomerID] = (b[r.CustomerID] || 0) + num(r.Amount); });
+    return b;
+  }
+
+  function customerDetail(id) {
+    var c = S.customers.filter(function (x) { return x.CustomerID === id; })[0];
+    if (!c) return;
+    var p = plan(c.PlanID), cfg = parseConfig(c.Config);
+    var price = num(c.CustomPrice) || (p ? num(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
+    var rs = S.receipts.filter(function (r) { return r.CustomerID === id; }).sort(function (a, b) { return b.PeriodStart.localeCompare(a.PeriodStart); });
+    var kv = function (k, v) { return v === '' || v === undefined ? '' : '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>'; };
+    var cfgKeys = Object.keys(cfg).filter(function (k) { return str(cfg[k]); });
+    openModal({
+      title: c.FullName, wide: true,
+      body: '<div class="row-gap">' + badge(c.Status) + '<span class="muted small">' + esc(c.CustomerID) + ' · since ' + fmtDate(c.StartDate) + '</span></div>' +
+        '<div class="grid2"><dl class="kv">' + kv('Phone', c.Phone) + kv('Area', c.Area) + kv('Address', c.Address) + kv('Package', p ? p.Name + (p.Speed ? ' (' + p.Speed + ')' : '') : '—') +
+        kv('Billing', c.Cycle) + kv('Price', money(price) + (num(c.CustomPrice) ? ' (custom)' : '')) + kv('Notes', c.Notes) + '</dl>' +
+        '<div><div class="section-title">Configuration</div>' + (cfgKeys.length ? '<dl class="kv">' + cfgKeys.map(function (k) { return kv(k, cfg[k]); }).join('') + '</dl>' : '<div class="muted small">No configuration saved.</div>') + '</div></div>' +
+        '<div class="section-title">Receipts</div>' +
+        (rs.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Period</th><th>No.</th><th class="right">Amount</th><th>Status</th><th></th></tr></thead><tbody>' + rs.map(function (r) {
+          return '<tr class="click" data-view="' + esc(r.ReceiptID) + '"><td>' + esc(r.PeriodLabel) + '</td><td class="small muted">' + esc(r.ReceiptID) + '</td><td class="right num">' + money(r.Amount) + '</td><td>' + badge(r.Status) + '</td><td class="small muted">' + (r.Status === 'Paid' ? fmtDate(r.PaidAt) + ' · ' + esc(r.CollectedByName) : '') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="muted small">No receipts yet.</div>'),
+      footer: '<button class="btn danger sm" data-del>Delete</button><span class="spacer"></span><button class="btn" data-rec>' + icon('plus') + 'New receipt</button><button class="btn primary" data-edit>Edit</button>',
+      mount: function (m) {
+        on(m, 'click', '[data-view]', function (e, t) { showReceipt(t.getAttribute('data-view')); });
+        $('[data-edit]', m).onclick = function () { customerForm(c); };
+        $('[data-rec]', m).onclick = function () {
+          openModal({
+            title: 'New receipt — ' + c.FullName,
+            body: '<label class="field">' + (c.Cycle === 'Yearly' ? 'Year starting in' : 'Month') + '<input type="month" id="nr-m" value="' + thisMonth() + '"></label>' +
+              '<label class="field">Amount<input id="nr-a" inputmode="decimal" value="' + esc(price) + '"></label>',
+            footer: '<button class="btn" data-back>Back</button><button class="btn primary" data-ok>Create receipt</button>',
+            mount: function (m2) {
+              $('[data-back]', m2).onclick = function () { customerDetail(id); };
+              $('[data-ok]', m2).onclick = function () {
+                act('createReceipt', { CustomerID: id, period: $('#nr-m', m2).value, Amount: $('#nr-a', m2).value }, 'Receipt created')
+                  .then(function (r) { S.receipts.push(r); render(); showReceipt(r.ReceiptID); });
+              };
+            }
+          });
+        };
+        $('[data-del]', m).onclick = function () {
+          confirmBox('Delete ' + c.FullName + '?', 'This removes the customer and their <b>unpaid</b> receipts. Customers with paid receipts can’t be deleted — set them to <b>Cancelled</b> instead.', 'Delete', true)
+            .then(function (ok) {
+              if (!ok) return;
+              act('deleteCustomer', { CustomerID: id }, 'Customer deleted').then(function () {
+                S.customers = S.customers.filter(function (x) { return x.CustomerID !== id; });
+                S.receipts = S.receipts.filter(function (x) { return x.CustomerID !== id || x.Status === 'Paid'; });
+                render();
+              });
+            });
+        };
+      }
+    });
+  }
+
+  function customerForm(c) {
+    var isNew = !c; c = c || { Cycle: 'Monthly', Status: 'Active', StartDate: today() };
+    var cfg = parseConfig(c.Config), fields = CORE.list(S.settings.CustomerFields);
+    Object.keys(cfg).forEach(function (k) { if (fields.indexOf(k) < 0) fields.push(k); });
+    var activePlans = S.plans.filter(function (p) { return CORE.isTrue(p.Active) || str(p.Active) === '' || p.PlanID === c.PlanID; });
+    if (!activePlans.length) { toast('Add a package first (Settings → Packages).', true); return; }
+    var areas = CORE.list(S.settings.Areas);
+    openModal({
+      title: isNew ? 'New customer' : 'Edit ' + c.FullName, wide: true,
+      body: '<form id="cust-form" class="grid2">' +
+        '<label class="field">Full name<input name="FullName" value="' + esc(c.FullName || '') + '" required></label>' +
+        '<label class="field">Phone<input name="Phone" type="tel" value="' + esc(c.Phone || '') + '"></label>' +
+        '<label class="field">Area<input name="Area" list="area-list" value="' + esc(c.Area || '') + '"><datalist id="area-list">' + opts(areas) + '</datalist></label>' +
+        '<label class="field">Address<input name="Address" value="' + esc(c.Address || '') + '"></label>' +
+        '<label class="field">Package<select name="PlanID" required>' + opts(activePlans.map(function (p) {
+          return { v: p.PlanID, t: p.Name + (p.Speed ? ' · ' + p.Speed : '') + ' — ' + money(p.MonthlyPrice) + '/mo, ' + money(p.YearlyPrice) + '/yr' };
+        }), c.PlanID || activePlans[0].PlanID) + '</select></label>' +
+        '<label class="field">Billing cycle<select name="Cycle">' + opts(['Monthly', 'Yearly'], c.Cycle) + '</select></label>' +
+        '<label class="field">Custom price (optional)<input name="CustomPrice" inputmode="decimal" placeholder="Leave empty to use the package price" value="' + esc(c.CustomPrice || '') + '"></label>' +
+        '<label class="field">Start date<input name="StartDate" type="date" value="' + esc(c.StartDate || '') + '"></label>' +
+        '<label class="field">Status<select name="Status">' + opts(['Active', 'Suspended', 'Cancelled'], c.Status) + '</select></label>' +
+        '<div class="field" id="price-hint" style="justify-content:flex-end"></div>' +
+        (fields.length ? '<div class="section-title span2">Configuration</div>' + fields.map(function (k) {
+          return '<label class="field">' + esc(k) + '<input data-cfg="' + esc(k) + '" value="' + esc(cfg[k] || '') + '"></label>';
+        }).join('') : '') +
+        '<label class="field span2">Notes<textarea name="Notes">' + esc(c.Notes || '') + '</textarea></label>' +
+        (isNew ? '<label class="check span2"><input type="checkbox" name="createReceipt" checked> Create the first receipt now</label>' : '') +
+        '</form>',
+      footer: '<button class="btn" data-close2>Cancel</button><button class="btn primary" data-ok>' + (isNew ? 'Add customer' : 'Save changes') + '</button>',
+      mount: function (m) {
+        var form = $('#cust-form', m);
+        var hint = function () {
+          var x = formData(form), p = plan(x.PlanID);
+          var pr = num(x.CustomPrice) || (p ? num(x.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
+          $('#price-hint', m).innerHTML = '<div class="small muted">Customer pays</div><div style="font-size:18px;font-weight:700">' + money(pr) + ' / ' + (x.Cycle === 'Yearly' ? 'year' : 'month') + '</div>';
+        };
+        form.addEventListener('input', hint); form.addEventListener('change', hint); hint();
+        $('[data-close2]', m).onclick = function () { if (isNew) closeModal(); else customerDetail(c.CustomerID); };
+        $('[data-ok]', m).onclick = function () {
+          var x = formData(form), conf = {};
+          $$('[data-cfg]', form).forEach(function (i) { if (str(i.value)) conf[i.getAttribute('data-cfg')] = i.value.trim(); });
+          x.Config = conf; x.CustomerID = c.CustomerID || '';
+          var btn = this; btn.disabled = true;
+          act('saveCustomer', { customer: x, createReceipt: !!x.createReceipt }, isNew ? 'Customer added' : 'Customer saved').then(function (res) {
+            replaceIn(S.customers, 'CustomerID', res.customer);
+            if (res.receipt) S.receipts.push(res.receipt);
+            render(); customerDetail(res.customer.CustomerID);
+          }, function () { btn.disabled = false; });
+        };
+      }
+    });
+  }
+
+  /* ================= collections (admin) ================= */
+  VIEWS.collections = function (el) {
+    var f = S.f;
+    if (!f.cFrom) { f.cFrom = thisMonth() + '-01'; f.cTo = today(); }
+    setTitle('Collections');
+    var workers = {};
+    S.users.forEach(function (u) { workers[u.Username] = u.FullName; });
+    S.receipts.forEach(function (r) { if (r.CollectedBy && !workers[r.CollectedBy]) workers[r.CollectedBy] = r.CollectedByName || r.CollectedBy; });
+    el.innerHTML = '<div class="toolbar"><label class="small muted">From</label><input type="date" id="cl-from" value="' + f.cFrom + '"><label class="small muted">To</label><input type="date" id="cl-to" value="' + f.cTo + '">' +
+      '<div class="chips"><button class="chip" data-range="today">Today</button><button class="chip" data-range="month">This month</button><button class="chip" data-range="last">Last month</button></div></div>' +
+      '<div class="card"><h3>Per worker</h3><div class="small muted" style="margin:-6px 0 10px">“Holding” is cash collected but not yet handed over to the office (all dates). Press “Received cash” when the worker hands it in.</div><div class="table-wrap"><table class="table"><thead><tr><th>Worker</th><th class="right">Payments</th><th class="right">Collected</th><th class="right">Holding now</th><th></th></tr></thead><tbody id="cl-sum"></tbody></table></div></div>' +
+      '<div class="card"><div class="row-gap" style="margin-bottom:10px"><h3 style="margin:0">Payments</h3><span class="spacer"></span><select id="cl-who" style="width:auto">' +
+      opts(Object.keys(workers).map(function (k) { return { v: k, t: workers[k] }; }), f.cWho || '', 'All workers') + '</select><button class="btn sm" data-csv>' + icon('download') + 'CSV</button></div>' +
+      '<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Customer</th><th>Period</th><th>Worker</th><th>Method</th><th class="right">Amount</th><th>Handed over</th></tr></thead><tbody id="cl-list"></tbody></table></div></div>';
+    var rows = [];
+    var draw = function () {
+      var paid = S.receipts.filter(function (r) { return r.Status === 'Paid'; });
+      var inRange = paid.filter(function (r) { var dk = localDay(r.PaidAt); return dk >= f.cFrom && dk <= f.cTo; });
+      var per = {};
+      Object.keys(workers).forEach(function (k) { per[k] = { n: 0, amt: 0, held: 0 }; });
+      inRange.forEach(function (r) { per[r.CollectedBy].n++; per[r.CollectedBy].amt += num(r.AmountPaid); });
+      paid.forEach(function (r) { if (!settled(r)) per[r.CollectedBy].held += num(r.AmountPaid); });
+      var keys = Object.keys(per).filter(function (k) {
+        var u = S.users.filter(function (x) { return x.Username === k; })[0];
+        return per[k].n || per[k].held || (u && u.Role === 'worker' && u.Active);
+      }).sort(function (a, b) { return per[b].amt - per[a].amt; });
+      $('#cl-sum').innerHTML = keys.length ? keys.map(function (k) {
+        return '<tr><td><b>' + esc(workers[k]) + '</b></td><td class="right num">' + per[k].n + '</td><td class="right num"><b>' + money(per[k].amt) + '</b></td><td class="right num">' +
+          (per[k].held ? '<span class="badge held">' + money(per[k].held) + '</span>' : money(0)) + '</td><td class="right">' +
+          (per[k].held ? '<button class="btn sm" data-settle="' + esc(k) + '">' + icon('check') + 'Received cash</button>' : '') + '</td></tr>';
+      }).join('') + '<tr><td><b>Total</b></td><td class="right num"><b>' + inRange.length + '</b></td><td class="right num"><b>' + money(sum(inRange, function (r) { return r.AmountPaid; })) + '</b></td><td class="right num"><b>' +
+        money(sum(paid.filter(function (r) { return !settled(r); }), function (r) { return r.AmountPaid; })) + '</b></td><td></td></tr>' : '<tr><td colspan="5" class="empty">No collections yet.</td></tr>';
+      rows = inRange.filter(function (r) { return !f.cWho || r.CollectedBy === f.cWho; }).sort(function (a, b) { return str(b.PaidAt).localeCompare(str(a.PaidAt)); });
+      $('#cl-list').innerHTML = rows.length ? rows.map(function (r) {
+        return '<tr class="click" data-view="' + esc(r.ReceiptID) + '"><td class="small">' + fmtDT(r.PaidAt) + '</td><td><b>' + esc(r.CustomerName) + '</b><div class="small muted">' + esc(r.ReceiptID) + '</div></td><td>' + esc(r.PeriodLabel) + '</td><td>' + esc(r.CollectedByName) + '</td><td>' + esc(r.Method) + '</td><td class="right num"><b>' + money(r.AmountPaid) + '</b></td><td>' +
+          (settled(r) ? '<span class="badge paid">Yes</span>' : '<span class="badge held">Holding</span>') + '</td></tr>';
+      }).join('') : '<tr><td colspan="7" class="empty">No payments in this range.</td></tr>';
+    };
+    draw();
+    $('#cl-from').onchange = function (e) { f.cFrom = e.target.value; draw(); };
+    $('#cl-to').onchange = function (e) { f.cTo = e.target.value; draw(); };
+    $('#cl-who').onchange = function (e) { f.cWho = e.target.value; draw(); };
+    on(el, 'click', '[data-range]', function (e, b) {
+      var k = b.getAttribute('data-range');
+      if (k === 'today') { f.cFrom = f.cTo = today(); }
+      if (k === 'month') { f.cFrom = thisMonth() + '-01'; f.cTo = today(); }
+      if (k === 'last') { var lm = CORE.addMonths(thisMonth(), -1); f.cFrom = lm + '-01'; f.cTo = CORE.periodFor('Monthly', lm).PeriodEnd; }
+      $('#cl-from').value = f.cFrom; $('#cl-to').value = f.cTo; draw();
+    });
+    on(el, 'click', '[data-view]', function (e, t) { showReceipt(t.getAttribute('data-view')); });
+    on(el, 'click', '[data-settle]', function (e, b) {
+      var who = b.getAttribute('data-settle');
+      var held = S.receipts.filter(function (r) { return r.Status === 'Paid' && !settled(r) && r.CollectedBy === who; });
+      confirmBox('Received cash from ' + workers[who] + '?', 'Confirm you received <b>' + money(sum(held, function (r) { return r.AmountPaid; })) + '</b> for <b>' + held.length + '</b> payment(s). Their holding balance will go to zero.', 'Yes, received')
+        .then(function (ok) {
+          if (!ok) return;
+          act('settle', { Username: who, ReceiptIDs: held.map(function (r) { return r.ReceiptID; }) }, 'Hand-over recorded').then(function (res) {
+            res.settled.forEach(function (u) { replaceIn(S.receipts, 'ReceiptID', u); }); draw();
+          });
+        });
+    });
+    $('[data-csv]').onclick = function () {
+      downloadCSV('collections_' + f.cFrom + '_' + f.cTo + '.csv', ['PaidAt', 'ReceiptID', 'CustomerID', 'Customer', 'Area', 'Period', 'Worker', 'Method', 'Amount', 'HandedOver'],
+        rows.map(function (r) { return [fmtDT(r.PaidAt), r.ReceiptID, r.CustomerID, r.CustomerName, r.Area, r.PeriodLabel, r.CollectedByName, r.Method, r.AmountPaid, settled(r) ? 'Yes' : 'No']; }));
+    };
+  };
+
+  /* ================= worker: my collections ================= */
+  VIEWS.mine = function (el) {
+    setTitle('My collections');
+    var mine = S.receipts.filter(function (r) { return r.Status === 'Paid' && r.CollectedBy === S.user.Username; });
+    var t = mine.filter(function (r) { return localDay(r.PaidAt) === today(); });
+    var m = mine.filter(function (r) { return localMonth(r.PaidAt) === thisMonth(); });
+    var held = mine.filter(function (r) { return !settled(r); });
+    var due = S.receipts.filter(function (r) { return r.Status === 'Unpaid'; });
+    var kpi = function (l, v, s) { return '<div class="kpi"><div class="label">' + l + '</div><div class="value">' + v + '</div><div class="sub">' + s + '</div></div>'; };
+    el.innerHTML = '<div class="kpis">' +
+      kpi('Collected today', money(sum(t, function (r) { return r.AmountPaid; })), t.length + ' payments') +
+      kpi('Collected this month', money(sum(m, function (r) { return r.AmountPaid; })), m.length + ' payments') +
+      kpi('Cash I am holding', money(sum(held, function (r) { return r.AmountPaid; })), 'to hand over to the office') +
+      kpi('Still to collect', money(sum(due, function (r) { return r.Amount; })), due.length + ' unpaid receipts') + '</div>' +
+      '<div class="card"><h3>My recent payments</h3>' + (mine.length ? '<div class="table-wrap"><table class="table"><tbody>' +
+        mine.sort(function (a, b) { return str(b.PaidAt).localeCompare(str(a.PaidAt)); }).slice(0, 50).map(function (r) {
+          return '<tr class="click" data-view="' + esc(r.ReceiptID) + '"><td><b>' + esc(r.CustomerName) + '</b><div class="small muted">' + esc(r.PeriodLabel) + ' · ' + fmtDT(r.PaidAt) + '</div></td><td class="right"><b class="num">' + money(r.AmountPaid) + '</b><div>' +
+            (settled(r) ? '<span class="badge paid">Handed over</span>' : '<span class="badge held">Holding</span>') + '</div></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="empty">You have not collected any payments yet.</div>') + '</div>';
+    on(el, 'click', '[data-view]', function (e, x) { showReceipt(x.getAttribute('data-view')); });
+  };
+
+  /* ================= account ================= */
+  VIEWS.account = function (el) {
+    setTitle('My account');
+    el.innerHTML = '<div class="card" style="max-width:520px"><h3>' + esc(S.user.FullName) + '</h3><div class="muted small" style="margin-top:-8px">@' + esc(S.user.Username) + ' · ' + (isAdmin() ? 'Administrator' : 'Worker') +
+      (S.user.Areas ? ' · Areas: ' + esc(S.user.Areas) : '') + '</div>' +
+      '<form id="pw-form" style="display:grid;gap:12px;margin-top:16px"><div class="section-title">Change password</div>' +
+      '<label class="field">Current password<input type="password" name="oldPassword" autocomplete="current-password" required></label>' +
+      '<label class="field">New password (min. 6)<input type="password" name="newPassword" autocomplete="new-password" required></label>' +
+      '<div><button class="btn primary">Update password</button></div></form></div>' +
+      (DEMO ? '<div class="card" style="max-width:520px"><h3>Demo data</h3><div class="small muted" style="margin-bottom:10px">Wipe everything in this browser and reload the sample data.</div><button class="btn danger" data-reset>Reset demo</button></div>' : '') +
+      '<div style="margin-top:16px"><button class="btn" data-out>' + icon('out') + 'Sign out</button></div>';
+    $('#pw-form').onsubmit = function (e) {
+      e.preventDefault();
+      act('changePassword', formData(e.target), 'Password updated').then(function () { e.target.reset(); });
+    };
+    $('[data-out]').onclick = function () { logout(); };
+    var r = $('[data-reset]'); if (r) r.onclick = function () { DemoEnv.reset(); logout(); };
+  };
+
+  /* ================= settings (admin) ================= */
+  VIEWS.settings = function (el) {
+    var tab = S.f.sTab || 'general';
+    setTitle('Settings');
+    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing']];
+    el.innerHTML = '<div class="tabs">' + tabs.map(function (t) { return '<button class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="s-body"></div>';
+    on(el, 'click', '[data-tab]', function (e, b) { S.f.sTab = b.getAttribute('data-tab'); render(); });
+    SETTINGS[tab]($('#s-body'));
+  };
+
+  function settingsForm(el, fields, intro) {
+    var s = S.settings;
+    el.innerHTML = '<div class="card" style="max-width:760px">' + (intro ? '<div class="small muted" style="margin-bottom:12px">' + intro + '</div>' : '') + '<form id="set-form" class="grid2">' +
+      fields.map(function (f) {
+        var v = s[f.k] !== undefined ? s[f.k] : '';
+        var input = f.type === 'select' ? '<select name="' + f.k + '">' + opts(f.options, v) + '</select>' :
+          f.type === 'textarea' ? '<textarea name="' + f.k + '">' + esc(v) + '</textarea>' :
+            f.type === 'check' ? '' : '<input name="' + f.k + '" value="' + esc(v) + '">';
+        if (f.type === 'check') return '<label class="check span2"><input type="checkbox" name="' + f.k + '"' + (CORE.isTrue(v) ? ' checked' : '') + '> ' + esc(f.label) + '</label>';
+        return '<label class="field' + (f.wide ? ' span2' : '') + '">' + esc(f.label) + input + (f.help ? '<span class="small muted" style="font-weight:400">' + esc(f.help) + '</span>' : '') + '</label>';
+      }).join('') + '<div class="span2"><button class="btn primary">Save</button></div></form></div>';
+    $('#set-form').onsubmit = function (e) {
+      e.preventDefault();
+      var x = formData(e.target);
+      Object.keys(x).forEach(function (k) { if (typeof x[k] === 'boolean') x[k] = x[k] ? 'TRUE' : 'FALSE'; });
+      act('saveSettings', { settings: x }, 'Settings saved').then(function (s) { S.settings = s; render(); });
+    };
+  }
+
+  var SETTINGS = {
+    general: function (el) {
+      settingsForm(el, [
+        { k: 'CompanyName', label: 'Company name' }, { k: 'CompanyPhone', label: 'Phone' },
+        { k: 'CompanyAddress', label: 'Address', wide: true },
+        { k: 'CurrencySymbol', label: 'Currency symbol', help: 'e.g. $, LBP, €' },
+        { k: 'ReceiptSize', label: 'Receipt print size', type: 'select', options: [{ v: 'thermal', t: 'Thermal printer (80 mm)' }, { v: 'a5', t: 'A5 paper' }, { v: 'a4', t: 'A4 paper' }] },
+        { k: 'ReceiptFooter', label: 'Receipt footer text', type: 'textarea', wide: true }
+      ]);
+    },
+    setup: function (el) {
+      settingsForm(el, [
+        { k: 'SubscriptionTypes', label: 'Subscription types', wide: true, help: 'Comma separated — used to group packages, e.g. Fiber, Wireless, DSL' },
+        { k: 'CustomerFields', label: 'Customer configuration fields', wide: true, help: 'Comma separated — these appear on every customer form, e.g. PPPoE Username, IP Address, MAC Address, Router Model, VLAN' },
+        { k: 'Areas', label: 'Areas / zones', wide: true, help: 'Comma separated — suggested on the customer form and used to assign workers' },
+        { k: 'PaymentMethods', label: 'Payment methods', wide: true, help: 'Comma separated — shown when a worker collects a payment' }
+      ], 'Define how your subscriptions are organised. Packages themselves are on the Packages tab.');
+    },
+    billing: function (el) {
+      el.innerHTML = '<div class="card" style="max-width:760px"><h3>Generate receipts</h3><div class="small muted" style="margin-bottom:12px">Creates the receipts due in a month for all active customers. Safe to run more than once — existing receipts are skipped.</div>' +
+        '<div class="row-gap"><input type="month" id="b-month" value="' + thisMonth() + '" style="width:auto"><button class="btn primary" data-go>Generate</button></div></div>' +
+        '<div class="card" style="max-width:760px"><h3>Automatic monthly billing</h3><form id="set-form"><label class="check"><input type="checkbox" name="AutoGenerate"' + (CORE.isTrue(S.settings.AutoGenerate) ? ' checked' : '') + '> Create receipts automatically on the 1st of every month</label>' +
+        '<div class="small muted" style="margin:8px 0 12px">Needs the monthly trigger installed once in Apps Script (run <code>installMonthlyTrigger</code>, see README).</div><button class="btn">Save</button></form></div>';
+      $('[data-go]').onclick = function () {
+        var mk = $('#b-month').value;
+        act('generateReceipts', { period: mk }).then(function (res) {
+          toast(res.created.length + ' receipt(s) created for ' + CORE.monthLabel(mk) + (res.skipped ? ' · ' + res.skipped + ' already existed' : ''));
+          return loadAll().then(render);
+        });
+      };
+      $('#set-form').onsubmit = function (e) {
+        e.preventDefault();
+        act('saveSettings', { settings: { AutoGenerate: $('[name=AutoGenerate]').checked ? 'TRUE' : 'FALSE' } }, 'Saved').then(function (s) { S.settings = s; });
+      };
+    },
+    packages: function (el) {
+      var counts = {}; S.customers.forEach(function (c) { if (c.Status === 'Active') counts[c.PlanID] = (counts[c.PlanID] || 0) + 1; });
+      var types = {}; S.plans.forEach(function (p) { (types[p.Type || 'Other'] = types[p.Type || 'Other'] || []).push(p); });
+      el.innerHTML = '<div class="toolbar"><span class="small muted">Packages are what customers subscribe to. Each can have a monthly and a yearly price.</span><span class="spacer"></span><button class="btn primary sm" data-new>' + icon('plus') + 'New package</button></div>' +
+        (S.plans.length ? Object.keys(types).sort().map(function (t) {
+          return '<div class="card"><h3>' + esc(t) + '</h3><div class="table-wrap"><table class="table"><thead><tr><th>Package</th><th>Speed</th><th class="right">Monthly</th><th class="right">Yearly</th><th class="right">Customers</th><th>Status</th></tr></thead><tbody>' +
+            types[t].map(function (p) {
+              var act2 = CORE.isTrue(p.Active) || str(p.Active) === '';
+              return '<tr class="click" data-p="' + esc(p.PlanID) + '"><td><b>' + esc(p.Name) + '</b><div class="small muted">' + esc(p.PlanID + (p.Description ? ' · ' + p.Description : '')) + '</div></td><td>' + esc(p.Speed) + '</td><td class="right num">' + (num(p.MonthlyPrice) ? money(p.MonthlyPrice) : '—') + '</td><td class="right num">' + (num(p.YearlyPrice) ? money(p.YearlyPrice) : '—') + '</td><td class="right num">' + (counts[p.PlanID] || 0) + '</td><td>' + badge(act2 ? 'Active' : 'Inactive') + '</td></tr>';
+            }).join('') + '</tbody></table></div></div>';
+        }).join('') : '<div class="card empty">No packages yet. Add your first one.</div>');
+      $('[data-new]').onclick = function () { planForm(null); };
+      on(el, 'click', '[data-p]', function (e, t) { planForm(plan(t.getAttribute('data-p'))); });
+    },
+    users: function (el) {
+      el.innerHTML = '<div class="toolbar"><span class="small muted">Admins see everything. Workers only see receipts (limited to their areas if you set any) and can mark them as paid.</span><span class="spacer"></span><button class="btn primary sm" data-new>' + icon('plus') + 'New user</button></div>' +
+        '<div class="card" style="padding:0"><div class="table-wrap"><table class="table"><thead><tr><th>User</th><th>Role</th><th>Areas</th><th>Phone</th><th>Status</th></tr></thead><tbody>' +
+        S.users.map(function (u) {
+          return '<tr class="click" data-u="' + esc(u.Username) + '"><td><b>' + esc(u.FullName) + '</b><div class="small muted">@' + esc(u.Username) + '</div></td><td>' + (u.Role === 'admin' ? 'Admin' : 'Worker') + '</td><td>' + esc(u.Areas || (u.Role === 'admin' ? '—' : 'All areas')) + '</td><td>' + esc(u.Phone) + '</td><td>' + badge(u.Active ? 'Active' : 'Inactive') + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+      $('[data-new]').onclick = function () { userForm(null); };
+      on(el, 'click', '[data-u]', function (e, t) { userForm(S.users.filter(function (u) { return u.Username === t.getAttribute('data-u'); })[0]); });
+    }
+  };
+
+  function planForm(p) {
+    var isNew = !p; p = p || { Active: 'TRUE' };
+    var types = CORE.list(S.settings.SubscriptionTypes);
+    if (p.Type && types.indexOf(p.Type) < 0) types.push(p.Type);
+    openModal({
+      title: isNew ? 'New package' : 'Edit ' + p.Name,
+      body: '<form id="plan-form" class="grid2">' +
+        '<label class="field">Package name<input name="Name" value="' + esc(p.Name || '') + '" required placeholder="e.g. Home 100"></label>' +
+        '<label class="field">Subscription type<select name="Type">' + opts(types, p.Type || types[0]) + '</select></label>' +
+        '<label class="field">Speed<input name="Speed" value="' + esc(p.Speed || '') + '" placeholder="e.g. 100 Mbps"></label>' +
+        '<label class="field">Description<input name="Description" value="' + esc(p.Description || '') + '" placeholder="e.g. Unlimited, static IP"></label>' +
+        '<label class="field">Monthly price<input name="MonthlyPrice" inputmode="decimal" value="' + esc(p.MonthlyPrice || '') + '"></label>' +
+        '<label class="field">Yearly price<input name="YearlyPrice" inputmode="decimal" value="' + esc(p.YearlyPrice || '') + '"></label>' +
+        '<label class="check span2"><input type="checkbox" name="Active"' + (CORE.isTrue(p.Active) || str(p.Active) === '' ? ' checked' : '') + '> Available for new customers</label></form>',
+      footer: (isNew ? '' : '<button class="btn danger sm" data-del>Delete</button><span class="spacer"></span>') + '<button class="btn" data-close2>Cancel</button><button class="btn primary" data-ok>Save</button>',
+      mount: function (m) {
+        $('[data-close2]', m).onclick = closeModal;
+        $('[data-ok]', m).onclick = function () {
+          var x = formData($('#plan-form', m)); x.PlanID = p.PlanID || ''; x.Active = x.Active ? 'TRUE' : 'FALSE';
+          act('savePlan', { plan: x }, 'Package saved').then(function (res) { replaceIn(S.plans, 'PlanID', res); closeModal(); render(); });
+        };
+        var del = $('[data-del]', m);
+        if (del) del.onclick = function () {
+          act('deletePlan', { PlanID: p.PlanID }, 'Package deleted').then(function () { S.plans = S.plans.filter(function (x) { return x.PlanID !== p.PlanID; }); closeModal(); render(); });
+        };
+      }
+    });
+  }
+
+  function userForm(u) {
+    var isNew = !u; u = u || { Role: 'worker', Active: true };
+    var areas = CORE.list(S.settings.Areas), mine = CORE.list(u.Areas);
+    openModal({
+      title: isNew ? 'New user' : 'Edit ' + u.FullName,
+      body: '<form id="user-form" class="grid2">' +
+        '<label class="field">Username<input name="Username" value="' + esc(u.Username || '') + '"' + (isNew ? '' : ' readonly') + ' autocapitalize="none" required></label>' +
+        '<label class="field">Full name<input name="FullName" value="' + esc(u.FullName || '') + '" required></label>' +
+        '<label class="field">Role<select name="Role">' + opts([{ v: 'worker', t: 'Worker — view, print & collect receipts' }, { v: 'admin', t: 'Admin — full access' }], u.Role) + '</select></label>' +
+        '<label class="field">Phone<input name="Phone" value="' + esc(u.Phone || '') + '"></label>' +
+        '<label class="field span2">Areas (workers only)<input name="Areas" value="' + esc(u.Areas || '') + '" placeholder="Empty = all areas. Comma separated.">' +
+        (areas.length ? '<span class="chips" style="margin-top:6px">' + areas.map(function (a) { return '<button type="button" class="chip' + (mine.indexOf(a) >= 0 ? ' on' : '') + '" data-area="' + esc(a) + '">' + esc(a) + '</button>'; }).join('') + '</span>' : '') + '</label>' +
+        '<label class="field span2">' + (isNew ? 'Password (min. 6)' : 'New password (leave empty to keep the current one)') + '<input name="NewPassword" type="password" autocomplete="new-password"' + (isNew ? ' required' : '') + '></label>' +
+        '<label class="check span2"><input type="checkbox" name="Active"' + (u.Active ? ' checked' : '') + '> Active (can sign in)</label></form>',
+      footer: '<button class="btn" data-close2>Cancel</button><button class="btn primary" data-ok>Save</button>',
+      mount: function (m) {
+        on(m, 'click', '[data-area]', function (e, b) {
+          b.classList.toggle('on');
+          $('[name=Areas]', m).value = $$('[data-area].on', m).map(function (x) { return x.getAttribute('data-area'); }).join(', ');
+        });
+        $('[data-close2]', m).onclick = closeModal;
+        $('[data-ok]', m).onclick = function () {
+          var x = formData($('#user-form', m));
+          act('saveUser', { user: x, isNew: isNew }, 'User saved').then(function (res) { replaceIn(S.users, 'Username', res); closeModal(); render(); });
+        };
+      }
+    });
+  }
+
+  /* ================= CSV ================= */
+  function downloadCSV(name, head, rows) {
+    var cell = function (v) { v = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var csv = '﻿' + [head].concat(rows).map(function (r) { return r.map(cell).join(','); }).join('\r\n');
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  /* ================= start ================= */
+  // errors from actions are already shown as a toast
+  window.addEventListener('unhandledrejection', function (e) { e.preventDefault(); });
+
+  function start() {
+    S.token = store.get('isp-token');
+    try { S.user = JSON.parse(store.get('isp-user') || 'null'); } catch (e) { S.user = null; }
+    if (!S.token) { S.user = null; return renderLogin(); }
+    loadAll().then(render, function (e) { if (S.token) { S.user = null; renderLogin(e.message); } });
+  }
+  start();
+})();

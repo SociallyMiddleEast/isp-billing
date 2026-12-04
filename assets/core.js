@@ -1,0 +1,496 @@
+/*
+ * ISP Billing — core business logic.
+ * This exact file runs in two places:
+ *   1. In Google Apps Script (copy it into a script file named Core.gs)
+ *   2. In the browser, for demo mode and for shared helpers.
+ * It never touches Google Sheets directly; it talks to an "env" adapter:
+ *   env.all(table)                -> array of row objects
+ *   env.insertMany(table, rows)   -> append rows
+ *   env.update(table, id, patch)  -> update one row by its key column, returns merged row
+ *   env.remove(table, id)         -> delete one row
+ *   env.hmac(text) / env.sha256(text) -> hex strings
+ *   env.now() -> Date,  env.withLock(fn) -> runs fn exclusively
+ */
+var CORE = (function () {
+  'use strict';
+
+  var SCHEMA = {
+    Users: ['Username', 'Password', 'Role', 'FullName', 'Phone', 'Areas', 'Active'],
+    Plans: ['PlanID', 'Name', 'Type', 'Speed', 'MonthlyPrice', 'YearlyPrice', 'Description', 'Active'],
+    Customers: ['CustomerID', 'FullName', 'Phone', 'Area', 'Address', 'PlanID', 'Cycle', 'CustomPrice',
+      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt'],
+    Receipts: ['ReceiptID', 'CustomerID', 'CustomerName', 'Phone', 'Area', 'PlanName', 'Cycle', 'PeriodKey',
+      'PeriodLabel', 'PeriodStart', 'PeriodEnd', 'Amount', 'Status', 'CreatedAt', 'PaidAt', 'CollectedBy',
+      'CollectedByName', 'AmountPaid', 'Method', 'PaymentNotes', 'Settled', 'SettledAt', 'SettledBy'],
+    Settings: ['Key', 'Value'],
+    Log: ['Timestamp', 'User', 'Action', 'Details']
+  };
+  var KEYS = { Users: 'Username', Plans: 'PlanID', Customers: 'CustomerID', Receipts: 'ReceiptID', Settings: 'Key' };
+  var NUMERIC = ['MonthlyPrice', 'YearlyPrice', 'CustomPrice', 'Amount', 'AmountPaid'];
+
+  var DEFAULT_SETTINGS = {
+    CompanyName: 'My Internet Provider',
+    CompanyPhone: '',
+    CompanyAddress: '',
+    CurrencySymbol: '$',
+    SubscriptionTypes: 'Fiber, Wireless, DSL',
+    CustomerFields: 'PPPoE Username, IP Address, MAC Address, Router Model, VLAN',
+    Areas: '',
+    PaymentMethods: 'Cash, Card, Bank transfer, Wallet',
+    ReceiptSize: 'thermal',
+    ReceiptFooter: 'Thank you for your payment.',
+    AutoGenerate: 'TRUE'
+  };
+  var TOKEN_HOURS = 12;
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+    'October', 'November', 'December'];
+
+  /* ---------- small helpers ---------- */
+  function fail(msg) { var e = new Error(msg); e.app = true; return e; }
+  function str(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+  function num(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    var n = parseFloat(str(v).replace(/[^0-9.\-]/g, ''));
+    return isFinite(n) ? n : 0;
+  }
+  function round2(n) { return Math.round(n * 100) / 100; }
+  function isTrue(v) {
+    if (v === true) return true;
+    if (v === false) return false;
+    return /^(true|yes|y|1|active)$/i.test(str(v));
+  }
+  function activeFlag(v) { return str(v) === '' ? true : isTrue(v); }
+  function list(v) { return str(v).split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function monthKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
+  function monthLabel(key) { var p = key.split('-'); return MONTHS[+p[1] - 1] + ' ' + p[0]; }
+  function shortMonth(key) { var p = key.split('-'); return MONTHS[+p[1] - 1].slice(0, 3) + ' ' + p[0]; }
+  function addMonths(key, n) {
+    var p = key.split('-'), y = +p[0], m = +p[1] - 1 + n;
+    y += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+    return y + '-' + pad(m + 1);
+  }
+  function lastDay(key) { var p = key.split('-'); return new Date(+p[0], +p[1], 0).getDate(); }
+  function validMonth(k) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(str(k)); }
+  function lc(s) { return str(s).toLowerCase(); }
+
+  /** Billing period for a receipt. Monthly = calendar month. Yearly = 12 months from start month. */
+  function periodFor(cycle, startMonth) {
+    if (cycle === 'Yearly') {
+      var endKey = addMonths(startMonth, 11);
+      return { PeriodKey: 'Y' + startMonth, PeriodLabel: shortMonth(startMonth) + ' – ' + shortMonth(endKey),
+        PeriodStart: startMonth + '-01', PeriodEnd: endKey + '-' + pad(lastDay(endKey)) };
+    }
+    return { PeriodKey: startMonth, PeriodLabel: monthLabel(startMonth),
+      PeriodStart: startMonth + '-01', PeriodEnd: startMonth + '-' + pad(lastDay(startMonth)) };
+  }
+
+  function nextId(rows, field, prefix, width) {
+    var max = 0;
+    rows.forEach(function (r) {
+      var m = str(r[field]).match(/(\d+)$/);
+      if (m && +m[1] > max) max = +m[1];
+    });
+    return function () { max++; var s = String(max); while (s.length < width) s = '0' + s; return prefix + s; };
+  }
+
+  function getSettings(env) {
+    var out = {}, k;
+    for (k in DEFAULT_SETTINGS) out[k] = DEFAULT_SETTINGS[k];
+    env.all('Settings').forEach(function (r) { if (str(r.Key)) out[str(r.Key)] = str(r.Value); });
+    return out;
+  }
+
+  function publicUser(u) {
+    return { Username: str(u.Username), FullName: str(u.FullName) || str(u.Username),
+      Role: normRole(u.Role), Phone: str(u.Phone), Areas: str(u.Areas), Active: activeFlag(u.Active) };
+  }
+  function normRole(r) { return /admin/i.test(str(r)) ? 'admin' : 'worker'; }
+  function findUser(env, username) {
+    var u = lc(username);
+    return env.all('Users').filter(function (r) { return lc(r.Username) === u; })[0] || null;
+  }
+  function checkPassword(env, stored, given) {
+    stored = str(stored);
+    if (!stored) return false;
+    if (stored.indexOf('sha256:') === 0) return env.sha256(given) === stored.slice(7);
+    return stored === String(given);
+  }
+  function hashPassword(env, pw) { return 'sha256:' + env.sha256(pw); }
+
+  function canSee(user, receiptOrCustomer) {
+    if (user.Role === 'admin') return true;
+    var areas = list(user.Areas).map(lc);
+    if (!areas.length) return true;
+    return areas.indexOf(lc(receiptOrCustomer.Area)) >= 0;
+  }
+
+  function log(env, user, action, details) {
+    try {
+      env.insertMany('Log', [{ Timestamp: env.now().toISOString(), User: user ? user.Username : '',
+        Action: action, Details: typeof details === 'string' ? details : JSON.stringify(details) }]);
+    } catch (e) { /* logging never blocks the action */ }
+  }
+
+  function priceFor(customer, plan) {
+    var custom = num(customer.CustomPrice);
+    if (custom > 0) return custom;
+    if (!plan) return 0;
+    return num(customer.Cycle === 'Yearly' ? plan.YearlyPrice : plan.MonthlyPrice);
+  }
+
+  function buildReceipt(customer, plan, period, id, env, user) {
+    var r = {
+      ReceiptID: id, CustomerID: customer.CustomerID, CustomerName: customer.FullName, Phone: customer.Phone,
+      Area: customer.Area, PlanName: plan ? plan.Name : '', Cycle: customer.Cycle,
+      Amount: round2(priceFor(customer, plan)), Status: 'Unpaid', CreatedAt: env.now().toISOString(),
+      PaidAt: '', CollectedBy: '', CollectedByName: '', AmountPaid: '', Method: '', PaymentNotes: '',
+      Settled: '', SettledAt: '', SettledBy: ''
+    };
+    var k; for (k in period) r[k] = period[k];
+    return r;
+  }
+
+  /* ---------- auth ---------- */
+  function login(env, p) {
+    var u = findUser(env, p.username);
+    if (!u || !activeFlag(u.Active) || !checkPassword(env, u.Password, p.password)) {
+      throw fail('Wrong username or password.');
+    }
+    var exp = env.now().getTime() + TOKEN_HOURS * 3600 * 1000;
+    var name = encodeURIComponent(str(u.Username));
+    var token = name + '.' + exp + '.' + env.hmac(name + '.' + exp);
+    log(env, u, 'login', '');
+    return { token: token, user: publicUser(u) };
+  }
+
+  function auth(env, token) {
+    var parts = str(token).split('.');
+    if (parts.length !== 3) throw fail('Session expired. Please sign in again.');
+    if (env.hmac(parts[0] + '.' + parts[1]) !== parts[2] || +parts[1] < env.now().getTime()) {
+      throw fail('Session expired. Please sign in again.');
+    }
+    var u = findUser(env, decodeURIComponent(parts[0]));
+    if (!u || !activeFlag(u.Active)) throw fail('Session expired. Please sign in again.');
+    return publicUser(u);
+  }
+
+  /* ---------- actions ---------- */
+  function bootstrap(env, p, user) {
+    var isAdmin = user.Role === 'admin';
+    var cutoff = addMonths(monthKey(env.now()), -14) + '-01';
+    var receipts = env.all('Receipts').filter(function (r) {
+      if (!canSee(user, r)) return false;
+      if (r.Status === 'Unpaid') return true;
+      return str(r.PeriodStart) >= cutoff || str(r.PaidAt) >= cutoff;
+    });
+    var out = { user: user, settings: getSettings(env), plans: env.all('Plans'), receipts: receipts };
+    if (isAdmin) {
+      out.customers = env.all('Customers');
+      out.users = env.all('Users').map(publicUser);
+    } else {
+      out.users = env.all('Users').filter(function (u) { return normRole(u.Role) === 'admin'; })
+        .map(function (u) { return { Username: str(u.Username), FullName: str(u.FullName) }; });
+    }
+    return out;
+  }
+
+  function saveSettings(env, p, user) {
+    var current = {}, inserts = [];
+    env.all('Settings').forEach(function (r) { current[str(r.Key)] = true; });
+    Object.keys(p.settings || {}).forEach(function (k) {
+      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(k)) return;
+      var v = str(p.settings[k]);
+      if (current[k]) env.update('Settings', k, { Value: v });
+      else inserts.push({ Key: k, Value: v });
+    });
+    if (inserts.length) env.insertMany('Settings', inserts);
+    log(env, user, 'saveSettings', Object.keys(p.settings || {}).join(', '));
+    return getSettings(env);
+  }
+
+  function savePlan(env, p, user) {
+    var x = p.plan || {};
+    if (!str(x.Name)) throw fail('Package name is required.');
+    var plan = { Name: str(x.Name), Type: str(x.Type), Speed: str(x.Speed),
+      MonthlyPrice: round2(num(x.MonthlyPrice)), YearlyPrice: round2(num(x.YearlyPrice)),
+      Description: str(x.Description), Active: activeFlag(x.Active) ? 'TRUE' : 'FALSE' };
+    if (plan.MonthlyPrice <= 0 && plan.YearlyPrice <= 0) throw fail('Set a monthly or a yearly price.');
+    var rows = env.all('Plans');
+    if (str(x.PlanID) && rows.some(function (r) { return str(r.PlanID) === str(x.PlanID); })) {
+      plan = env.update('Plans', str(x.PlanID), plan);
+    } else {
+      plan.PlanID = nextId(rows, 'PlanID', 'P', 3)();
+      env.insertMany('Plans', [plan]);
+    }
+    log(env, user, 'savePlan', plan.PlanID + ' ' + plan.Name);
+    return plan;
+  }
+
+  function deletePlan(env, p, user) {
+    var id = str(p.PlanID);
+    var used = env.all('Customers').filter(function (c) { return str(c.PlanID) === id; }).length;
+    if (used) throw fail('This package is used by ' + used + ' customer(s). Mark it inactive instead.');
+    env.remove('Plans', id);
+    log(env, user, 'deletePlan', id);
+    return { PlanID: id };
+  }
+
+  function saveCustomer(env, p, user) {
+    var x = p.customer || {};
+    if (!str(x.FullName)) throw fail('Customer name is required.');
+    var plans = env.all('Plans');
+    var plan = plans.filter(function (pl) { return str(pl.PlanID) === str(x.PlanID); })[0];
+    if (!plan) throw fail('Choose a package.');
+    var cycle = x.Cycle === 'Yearly' ? 'Yearly' : 'Monthly';
+    if (num(x.CustomPrice) <= 0 && num(cycle === 'Yearly' ? plan.YearlyPrice : plan.MonthlyPrice) <= 0) {
+      throw fail('Package "' + plan.Name + '" has no ' + cycle.toLowerCase() + ' price. Set a custom price.');
+    }
+    var start = str(x.StartDate) || dateKey(env.now());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw fail('Start date must be YYYY-MM-DD.');
+    var c = {
+      FullName: str(x.FullName), Phone: str(x.Phone), Area: str(x.Area), Address: str(x.Address),
+      PlanID: str(plan.PlanID), Cycle: cycle, CustomPrice: num(x.CustomPrice) > 0 ? round2(num(x.CustomPrice)) : '',
+      StartDate: start, Status: ['Active', 'Suspended', 'Cancelled'].indexOf(x.Status) >= 0 ? x.Status : 'Active',
+      Config: typeof x.Config === 'object' ? JSON.stringify(x.Config || {}) : str(x.Config),
+      Notes: str(x.Notes)
+    };
+    var rows = env.all('Customers'), receipt = null, isNew = true;
+    if (str(x.CustomerID) && rows.some(function (r) { return str(r.CustomerID) === str(x.CustomerID); })) {
+      c = env.update('Customers', str(x.CustomerID), c);
+      isNew = false;
+    } else {
+      c.CustomerID = nextId(rows, 'CustomerID', 'C', 4)();
+      c.CreatedAt = env.now().toISOString();
+      env.insertMany('Customers', [c]);
+    }
+    if (isNew && p.createReceipt && c.Status === 'Active') {
+      var startMonth = start.slice(0, 7), nowMonth = monthKey(env.now());
+      var first = cycle === 'Yearly' ? startMonth : (startMonth > nowMonth ? startMonth : nowMonth);
+      receipt = buildReceipt(c, plan, periodFor(cycle, first),
+        nextId(env.all('Receipts'), 'ReceiptID', 'R', 6)(), env, user);
+      env.insertMany('Receipts', [receipt]);
+    }
+    log(env, user, isNew ? 'addCustomer' : 'editCustomer', c.CustomerID + ' ' + c.FullName);
+    return { customer: c, receipt: receipt };
+  }
+
+  function deleteCustomer(env, p, user) {
+    var id = str(p.CustomerID);
+    var mine = env.all('Receipts').filter(function (r) { return str(r.CustomerID) === id; });
+    if (mine.some(function (r) { return r.Status === 'Paid'; })) {
+      throw fail('This customer has paid receipts. Set the status to Cancelled instead, to keep the history.');
+    }
+    mine.forEach(function (r) { env.remove('Receipts', r.ReceiptID); });
+    env.remove('Customers', id);
+    log(env, user, 'deleteCustomer', id);
+    return { CustomerID: id, removedReceipts: mine.map(function (r) { return r.ReceiptID; }) };
+  }
+
+  /** Creates the receipts that are due in month `period` (YYYY-MM) for all active customers. */
+  function generateReceipts(env, period, user) {
+    if (!validMonth(period)) throw fail('Choose a month.');
+    var plans = {}; env.all('Plans').forEach(function (pl) { plans[str(pl.PlanID)] = pl; });
+    var existing = {}, receipts = env.all('Receipts');
+    receipts.forEach(function (r) { existing[str(r.CustomerID) + '|' + str(r.PeriodKey)] = true; });
+    var newId = nextId(receipts, 'ReceiptID', 'R', 6), created = [], skipped = 0;
+    env.all('Customers').forEach(function (c) {
+      if (c.Status !== 'Active') return;
+      var startMonth = str(c.StartDate).slice(0, 7);
+      if (!validMonth(startMonth) || startMonth > period) return;
+      var per;
+      if (c.Cycle === 'Yearly') {
+        if (startMonth.slice(5) !== period.slice(5)) return;   // only on the anniversary month
+        per = periodFor('Yearly', period);
+      } else {
+        per = periodFor('Monthly', period);
+      }
+      if (existing[str(c.CustomerID) + '|' + per.PeriodKey]) { skipped++; return; }
+      var plan = plans[str(c.PlanID)];
+      if (!plan && num(c.CustomPrice) <= 0) { skipped++; return; }
+      created.push(buildReceipt(c, plan, per, newId(), env, user));
+    });
+    if (created.length) env.insertMany('Receipts', created);
+    log(env, user, 'generateReceipts', period + ': ' + created.length + ' created');
+    return { period: period, created: created, skipped: skipped };
+  }
+
+  function createReceipt(env, p, user) {
+    var c = env.all('Customers').filter(function (x) { return str(x.CustomerID) === str(p.CustomerID); })[0];
+    if (!c) throw fail('Customer not found.');
+    if (!validMonth(p.period)) throw fail('Choose a month.');
+    var plan = env.all('Plans').filter(function (x) { return str(x.PlanID) === str(c.PlanID); })[0];
+    var per = periodFor(c.Cycle === 'Yearly' ? 'Yearly' : 'Monthly', p.period);
+    var receipts = env.all('Receipts');
+    var dup = receipts.filter(function (r) {
+      return str(r.CustomerID) === str(c.CustomerID) && r.PeriodKey === per.PeriodKey && r.Status !== 'Void';
+    })[0];
+    if (dup) throw fail('Receipt ' + dup.ReceiptID + ' already exists for ' + per.PeriodLabel + '.');
+    var r = buildReceipt(c, plan, per, nextId(receipts, 'ReceiptID', 'R', 6)(), env, user);
+    if (num(p.Amount) > 0) r.Amount = round2(num(p.Amount));
+    env.insertMany('Receipts', [r]);
+    log(env, user, 'createReceipt', r.ReceiptID);
+    return r;
+  }
+
+  function getReceipt(env, id) {
+    var r = env.all('Receipts').filter(function (x) { return str(x.ReceiptID) === str(id); })[0];
+    if (!r) throw fail('Receipt not found.');
+    return r;
+  }
+
+  function collect(env, p, user) {
+    var r = getReceipt(env, p.ReceiptID);
+    if (!canSee(user, r)) throw fail('This receipt is outside your areas.');
+    if (r.Status !== 'Unpaid') {
+      throw fail('Already ' + str(r.Status).toLowerCase() + (r.CollectedByName ? ' by ' + r.CollectedByName : '') + '.');
+    }
+    var paid = str(p.AmountPaid) === '' ? num(r.Amount) : num(p.AmountPaid);
+    if (paid <= 0) throw fail('Enter the amount received.');
+    var updated = env.update('Receipts', r.ReceiptID, {
+      Status: 'Paid', PaidAt: env.now().toISOString(), CollectedBy: user.Username, CollectedByName: user.FullName,
+      AmountPaid: round2(paid), Method: str(p.Method) || 'Cash', PaymentNotes: str(p.PaymentNotes),
+      Settled: '', SettledAt: '', SettledBy: ''
+    });
+    log(env, user, 'collect', r.ReceiptID + ' ' + paid);
+    return updated;
+  }
+
+  function reopen(env, p, user) {
+    var r = getReceipt(env, p.ReceiptID);
+    var updated = env.update('Receipts', r.ReceiptID, { Status: 'Unpaid', PaidAt: '', CollectedBy: '',
+      CollectedByName: '', AmountPaid: '', Method: '', PaymentNotes: '', Settled: '', SettledAt: '', SettledBy: '' });
+    log(env, user, 'reopen', r.ReceiptID + ' (was ' + r.Status + ')');
+    return updated;
+  }
+
+  function voidReceipt(env, p, user) {
+    var r = getReceipt(env, p.ReceiptID);
+    if (r.Status === 'Paid') throw fail('Undo the payment first, then void.');
+    var updated = env.update('Receipts', r.ReceiptID, { Status: 'Void', PaymentNotes: str(p.reason) });
+    log(env, user, 'void', r.ReceiptID);
+    return updated;
+  }
+
+  function editReceiptAmount(env, p, user) {
+    var r = getReceipt(env, p.ReceiptID);
+    if (r.Status !== 'Unpaid') throw fail('Only unpaid receipts can be changed.');
+    var amt = num(p.Amount);
+    if (amt <= 0) throw fail('Enter a valid amount.');
+    var updated = env.update('Receipts', r.ReceiptID, { Amount: round2(amt) });
+    log(env, user, 'editAmount', r.ReceiptID + ' ' + amt);
+    return updated;
+  }
+
+  /** Admin confirms the cash a worker collected was handed over. */
+  function settle(env, p, user) {
+    var who = lc(p.Username), ids = p.ReceiptIDs ? p.ReceiptIDs.map(str) : null, now = env.now().toISOString();
+    var done = [];
+    env.all('Receipts').forEach(function (r) {
+      if (r.Status !== 'Paid' || isTrue(r.Settled) || lc(r.CollectedBy) !== who) return;
+      if (ids && ids.indexOf(str(r.ReceiptID)) < 0) return;
+      done.push(env.update('Receipts', r.ReceiptID, { Settled: 'TRUE', SettledAt: now, SettledBy: user.Username }));
+    });
+    log(env, user, 'settle', p.Username + ': ' + done.length + ' receipts');
+    return { settled: done };
+  }
+
+  function saveUser(env, p, user) {
+    var x = p.user || {};
+    var username = str(x.Username);
+    if (!/^[A-Za-z0-9_.@-]{3,40}$/.test(username)) {
+      throw fail('Username: 3–40 characters, letters, numbers and _ . @ - only.');
+    }
+    var existing = findUser(env, username);
+    var rec = { FullName: str(x.FullName) || username, Role: normRole(x.Role), Phone: str(x.Phone),
+      Areas: str(x.Areas), Active: activeFlag(x.Active) ? 'TRUE' : 'FALSE' };
+    if (existing && lc(existing.Username) === lc(user.Username) && (rec.Role !== 'admin' || rec.Active !== 'TRUE')) {
+      throw fail('You cannot remove your own admin access.');
+    }
+    if (str(x.NewPassword)) {
+      if (str(x.NewPassword).length < 6) throw fail('Password must be at least 6 characters.');
+      rec.Password = hashPassword(env, str(x.NewPassword));
+    }
+    var out;
+    if (existing && p.isNew) throw fail('That username already exists.');
+    if (existing) out = env.update('Users', existing.Username, rec);
+    else {
+      if (!rec.Password) throw fail('Set a password for the new user.');
+      rec.Username = username;
+      env.insertMany('Users', [rec]);
+      out = rec;
+    }
+    log(env, user, existing ? 'editUser' : 'addUser', username);
+    return publicUser(out);
+  }
+
+  function changePassword(env, p, user) {
+    var u = findUser(env, user.Username);
+    if (!checkPassword(env, u.Password, p.oldPassword)) throw fail('Current password is wrong.');
+    if (str(p.newPassword).length < 6) throw fail('New password must be at least 6 characters.');
+    env.update('Users', u.Username, { Password: hashPassword(env, str(p.newPassword)) });
+    log(env, user, 'changePassword', '');
+    return { ok: true };
+  }
+
+  var ACTIONS = {
+    bootstrap: { fn: bootstrap },
+    collect: { fn: collect, write: true },
+    changePassword: { fn: changePassword, write: true },
+    saveSettings: { fn: saveSettings, write: true, admin: true },
+    savePlan: { fn: savePlan, write: true, admin: true },
+    deletePlan: { fn: deletePlan, write: true, admin: true },
+    saveCustomer: { fn: saveCustomer, write: true, admin: true },
+    deleteCustomer: { fn: deleteCustomer, write: true, admin: true },
+    generateReceipts: { fn: function (env, p, u) { return generateReceipts(env, p.period, u); }, write: true, admin: true },
+    createReceipt: { fn: createReceipt, write: true, admin: true },
+    reopen: { fn: reopen, write: true, admin: true },
+    voidReceipt: { fn: voidReceipt, write: true, admin: true },
+    editReceiptAmount: { fn: editReceiptAmount, write: true, admin: true },
+    settle: { fn: settle, write: true, admin: true },
+    saveUser: { fn: saveUser, write: true, admin: true }
+  };
+
+  /** Single entry point: {action, payload, token} -> {ok, data} | {ok:false, error} */
+  function handle(env, req) {
+    try {
+      req = req || {};
+      var p = req.payload || {};
+      if (req.action === 'ping') return { ok: true, data: { pong: true } };
+      if (req.action === 'login') return { ok: true, data: env.withLock(function () { return login(env, p); }) };
+      var user = auth(env, req.token);
+      var h = ACTIONS[req.action];
+      if (!h) throw fail('Unknown action: ' + req.action);
+      if (h.admin && user.Role !== 'admin') throw fail('Only admins can do this.');
+      var data = h.write ? env.withLock(function () { return h.fn(env, p, user); }) : h.fn(env, p, user);
+      return { ok: true, data: data };
+    } catch (e) {
+      return { ok: false, error: e && e.app ? e.message : 'Server error: ' + (e && e.message ? e.message : e) };
+    }
+  }
+
+  /** First-run: default settings + an admin if the Users sheet has none. */
+  function ensureDefaults(env) {
+    var have = {}; env.all('Settings').forEach(function (r) { have[str(r.Key)] = true; });
+    var add = Object.keys(DEFAULT_SETTINGS).filter(function (k) { return !have[k]; })
+      .map(function (k) { return { Key: k, Value: DEFAULT_SETTINGS[k] }; });
+    if (add.length) env.insertMany('Settings', add);
+    var admins = env.all('Users').filter(function (u) { return normRole(u.Role) === 'admin'; });
+    if (!admins.length) {
+      env.insertMany('Users', [{ Username: 'admin', Password: 'admin123', Role: 'admin', FullName: 'Administrator',
+        Phone: '', Areas: '', Active: 'TRUE' }]);
+      return 'Created default admin (admin / admin123). Change this password after you sign in.';
+    }
+    return 'Ready.';
+  }
+
+  return {
+    SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    handle: handle, ensureDefaults: ensureDefaults, generateReceipts: generateReceipts, getSettings: getSettings,
+    periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
+    addMonths: addMonths, num: num, str: str, isTrue: isTrue, list: list, round2: round2, MONTHS: MONTHS
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = CORE;
