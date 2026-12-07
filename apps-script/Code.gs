@@ -118,15 +118,29 @@ function SheetEnv_() {
     var lastRow = sh.getLastRow();
     var values = lastRow > 1 ? sh.getRange(2, 1, lastRow - 1, hdr.length).getValues() : [];
     var key = CORE.KEYS[table];
-    var rows = [], index = {};
+    var rows = [], index = {}, missingId = [];
+    var auto = { Customers: ['C', 4], Plans: ['P', 3] }[table];
     values.forEach(function (row, i) {
       var o = {};
       schema.forEach(function (name) { o[name] = cell(row[map[name]]); });
-      if (key && String(o[key]).trim() === '') return;
-      if (!key && row.join('') === '') return;
+      if (row.join('').trim() === '') return;                 // empty row
+      if (key && String(o[key]).trim() === '') {
+        if (auto) missingId.push({ obj: o, rowNum: i + 2 }); // typed into the sheet without an ID
+        return;
+      }
       rows.push({ obj: o, rowNum: i + 2 });
       if (key) index[String(o[key]).trim().toLowerCase()] = rows.length - 1;
     });
+    if (missingId.length) {                                    // give those rows an ID so the app can see them
+      var max = 0;
+      rows.forEach(function (r) { var m = String(r.obj[key]).match(/(\d+)$/); if (m && +m[1] > max) max = +m[1]; });
+      missingId.forEach(function (r) {
+        max++; var id = String(max); while (id.length < auto[1]) id = '0' + id; id = auto[0] + id;
+        sh.getRange(r.rowNum, map[key] + 1).setValue(id);
+        r.obj[key] = id;
+        rows.push(r); index[id.toLowerCase()] = rows.length - 1;
+      });
+    }
     cache[table] = { sh: sh, hdr: hdr, map: map, rows: rows, index: index };
     return cache[table];
   }
