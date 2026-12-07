@@ -73,6 +73,43 @@ var CORE = (function () {
   function validMonth(k) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(str(k)); }
   function lc(s) { return str(s).toLowerCase(); }
 
+  /* Customers typed straight into the sheet are often loosely formatted: accept them. */
+  function normStatus(v) {
+    var s = lc(v);
+    if (!s || /^(active|on|yes|true|1)$/.test(s)) return 'Active';
+    if (/^susp/.test(s)) return 'Suspended';
+    if (/^(cancel|inactive|stop|off|no|false|0)/.test(s)) return 'Cancelled';
+    return str(v);
+  }
+  function normCycle(v) { return /^(y|annual|12)/i.test(str(v)) ? 'Yearly' : 'Monthly'; }
+  /** Returns YYYY-MM-DD, '' when empty, or null when it cannot be read. Accepts YYYY-MM-DD, D/M/YYYY, M/D/YYYY, YYYY/M/D. */
+  function normDate(v) {
+    var s = str(v), m;
+    if (!s) return '';
+    if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) return m[1] + '-' + pad(+m[2]) + '-' + pad(+m[3]);
+    if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/))) {
+      var a = +m[1], b = +m[2];                       // day/month first (Lebanon), month/day if it can only be that
+      var day = a, mon = b;
+      if (b > 12 && a <= 12) { day = b; mon = a; }
+      if (mon < 1 || mon > 12 || day < 1 || day > 31) return null;
+      return m[3] + '-' + pad(mon) + '-' + pad(day);
+    }
+    var d = new Date(s);
+    return isNaN(d.getTime()) ? null : dateKey(d);
+  }
+  function normCustomer(c) {
+    var o = {}, k; for (k in c) o[k] = c[k];
+    o.Status = normStatus(c.Status); o.Cycle = normCycle(c.Cycle);
+    var dk = normDate(c.StartDate); if (dk) o.StartDate = dk;
+    return o;
+  }
+  function findPlan(plans, ref) {
+    var r = lc(ref);
+    if (!r) return null;
+    return plans.filter(function (p) { return lc(p.PlanID) === r; })[0] ||
+      plans.filter(function (p) { return lc(p.Name) === r; })[0] || null;
+  }
+
   /** Billing period for a receipt. Monthly = calendar month. Yearly = 12 months from start month. */
   function periodFor(cycle, startMonth) {
     if (cycle === 'Yearly') {
@@ -185,7 +222,7 @@ var CORE = (function () {
     });
     var out = { user: user, settings: getSettings(env), plans: env.all('Plans'), receipts: receipts };
     if (isAdmin) {
-      out.customers = env.all('Customers');
+      out.customers = env.all('Customers').map(normCustomer);
       out.users = env.all('Users').map(publicUser);
     } else {
       out.users = env.all('Users').filter(function (u) { return normRole(u.Role) === 'admin'; })
@@ -286,39 +323,52 @@ var CORE = (function () {
     return { CustomerID: id, removedReceipts: mine.map(function (r) { return r.ReceiptID; }) };
   }
 
-  /** Creates the receipts that are due in month `period` (YYYY-MM) for all active customers. */
+  /** Creates the receipts that are due in month `period` (YYYY-MM) and explains every customer it skipped. */
   function generateReceipts(env, period, user) {
     if (!validMonth(period)) throw fail('Choose a month.');
-    var plans = {}; env.all('Plans').forEach(function (pl) { plans[str(pl.PlanID)] = pl; });
+    var plans = env.all('Plans');
     var existing = {}, receipts = env.all('Receipts');
-    receipts.forEach(function (r) { existing[str(r.CustomerID) + '|' + str(r.PeriodKey)] = true; });
-    var newId = nextId(receipts, 'ReceiptID', 'R', 6), created = [], skipped = 0;
-    env.all('Customers').forEach(function (c) {
-      if (c.Status !== 'Active') return;
-      var startMonth = str(c.StartDate).slice(0, 7);
-      if (!validMonth(startMonth) || startMonth > period) return;
+    receipts.forEach(function (r) { existing[lc(r.CustomerID) + '|' + str(r.PeriodKey)] = true; });
+    var newId = nextId(receipts, 'ReceiptID', 'R', 6), created = [];
+    var why = { already: [], inactive: [], notStarted: [], yearlyOtherMonth: [], noPrice: [], badDate: [] };
+    env.all('Customers').forEach(function (raw) {
+      var c = normCustomer(raw), name = str(c.FullName) || str(c.CustomerID);
+      if (c.Status !== 'Active') { why.inactive.push(name + ' (' + (str(raw.Status) || 'no status') + ')'); return; }
+      var start = normDate(raw.StartDate);
+      if (start === null) { why.badDate.push(name + ' (“' + str(raw.StartDate) + '”)'); return; }
+      var startMonth = start ? start.slice(0, 7) : '';
+      if (startMonth && startMonth > period) { why.notStarted.push(name + ' (starts ' + start + ')'); return; }
       var per;
       if (c.Cycle === 'Yearly') {
-        if (startMonth.slice(5) !== period.slice(5)) return;   // only on the anniversary month
+        if (!startMonth || startMonth.slice(5) !== period.slice(5)) {
+          why.yearlyOtherMonth.push(name + (startMonth ? ' (billed every ' + MONTHS[+startMonth.slice(5) - 1] + ')' : ' (no start date)'));
+          return;
+        }
         per = periodFor('Yearly', period);
       } else {
         per = periodFor('Monthly', period);
       }
-      if (existing[str(c.CustomerID) + '|' + per.PeriodKey]) { skipped++; return; }
-      var plan = plans[str(c.PlanID)];
-      if (!plan && num(c.CustomPrice) <= 0) { skipped++; return; }
+      if (existing[lc(c.CustomerID) + '|' + per.PeriodKey]) { why.already.push(name); return; }
+      var plan = findPlan(plans, c.PlanID);
+      if (round2(priceFor(c, plan)) <= 0) {
+        why.noPrice.push(name + (plan ? ' (package ' + plan.Name + ' has no ' + c.Cycle.toLowerCase() + ' price)' : ' (package “' + str(raw.PlanID) + '” not found)'));
+        return;
+      }
+      existing[lc(c.CustomerID) + '|' + per.PeriodKey] = true;
       created.push(buildReceipt(c, plan, per, newId(), env, user));
     });
     if (created.length) env.insertMany('Receipts', created);
-    log(env, user, 'generateReceipts', period + ': ' + created.length + ' created');
-    return { period: period, created: created, skipped: skipped };
+    var skipped = 0; Object.keys(why).forEach(function (k) { skipped += why[k].length; });
+    log(env, user, 'generateReceipts', period + ': ' + created.length + ' created, ' + skipped + ' skipped');
+    return { period: period, created: created, skipped: skipped, reasons: why };
   }
 
   function createReceipt(env, p, user) {
     var c = env.all('Customers').filter(function (x) { return str(x.CustomerID) === str(p.CustomerID); })[0];
     if (!c) throw fail('Customer not found.');
+    c = normCustomer(c);
     if (!validMonth(p.period)) throw fail('Choose a month.');
-    var plan = env.all('Plans').filter(function (x) { return str(x.PlanID) === str(c.PlanID); })[0];
+    var plan = findPlan(env.all('Plans'), c.PlanID);
     var per = periodFor(c.Cycle === 'Yearly' ? 'Yearly' : 'Monthly', p.period);
     var receipts = env.all('Receipts');
     var dup = receipts.filter(function (r) {
@@ -487,7 +537,7 @@ var CORE = (function () {
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
-    addMonths: addMonths, num: num, str: str, isTrue: isTrue, list: list, round2: round2, MONTHS: MONTHS
+    addMonths: addMonths, normCustomer: normCustomer, num: num, str: str, isTrue: isTrue, list: list, round2: round2, MONTHS: MONTHS
   };
 })();
 

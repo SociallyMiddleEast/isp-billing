@@ -438,13 +438,34 @@
         $('[data-ok]', m).onclick = function () {
           var mk = $('#gen-month', m).value;
           act('generateReceipts', { period: mk }).then(function (res) {
-            closeModal();
-            toast(res.created.length + ' receipt(s) created for ' + CORE.monthLabel(mk) + (res.skipped ? ' · ' + res.skipped + ' already existed' : ''));
-            return loadAll().then(render);
+            return loadAll().then(function () { render(); showGenResult(res); });
           });
         };
       }
     });
+  }
+
+  function showGenResult(res) {
+    var R = res.reasons || {};
+    var groups = [
+      ['already', 'Already had a receipt for this period', 'Nothing to do.'],
+      ['yearlyOtherMonth', 'Yearly customers — not their billing month', 'Yearly customers are billed once a year, in the month they started.'],
+      ['notStarted', 'Start date is after this month', 'They will be billed from their start month.'],
+      ['inactive', 'Not active', 'Only customers with status Active are billed. Change the status on the customer if they should pay.'],
+      ['noPrice', 'No price', 'Fix the package on the customer, add a price to the package, or set a custom price.'],
+      ['badDate', 'Start date could not be read', 'Use the format YYYY-MM-DD (e.g. 2026-12-01) in the Customers sheet, or edit the customer in the app.']
+    ];
+    var body = '<div style="font-size:18px;font-weight:700">' + res.created.length + ' receipt' + (res.created.length === 1 ? '' : 's') + ' created for ' + esc(CORE.monthLabel(res.period)) + '</div>' +
+      (res.skipped ? '<div class="muted small">' + res.skipped + ' customer' + (res.skipped === 1 ? ' was' : 's were') + ' skipped:</div>' : '<div class="muted small">No customers were skipped.</div>') +
+      groups.filter(function (g) { return R[g[0]] && R[g[0]].length; }).map(function (g) {
+        var list = R[g[0]];
+        return '<details' + (g[0] === 'already' ? '' : ' open') + ' style="border:1px solid var(--line);border-radius:10px;padding:10px 12px">' +
+          '<summary style="cursor:pointer;font-weight:650">' + esc(g[1]) + ' — ' + list.length + '</summary>' +
+          '<div class="small muted" style="margin:6px 0">' + esc(g[2]) + '</div>' +
+          '<div class="small">' + list.slice(0, 200).map(esc).join('<br>') + (list.length > 200 ? '<br>…' : '') + '</div></details>';
+      }).join('');
+    openModal({ title: 'Receipts generated', body: body, footer: '<button class="btn primary" data-close2>OK</button>',
+      mount: function (m) { $('[data-close2]', m).onclick = closeModal; } });
   }
 
   /* ================= dashboard ================= */
@@ -905,8 +926,7 @@
       $('[data-go]').onclick = function () {
         var mk = $('#b-month').value;
         act('generateReceipts', { period: mk }).then(function (res) {
-          toast(res.created.length + ' receipt(s) created for ' + CORE.monthLabel(mk) + (res.skipped ? ' · ' + res.skipped + ' already existed' : ''));
-          return loadAll().then(render);
+          return loadAll().then(function () { render(); showGenResult(res); });
         });
       };
       $('#set-form').onsubmit = function (e) {
