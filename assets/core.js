@@ -19,7 +19,8 @@ var CORE = (function () {
       'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt'],
     Receipts: ['ReceiptID', 'CustomerID', 'CustomerName', 'Phone', 'Area', 'PlanName', 'Cycle', 'PeriodKey',
       'PeriodLabel', 'PeriodStart', 'PeriodEnd', 'Amount', 'Status', 'CreatedAt', 'PaidAt', 'CollectedBy',
-      'CollectedByName', 'AmountPaid', 'Method', 'PaymentNotes', 'Settled', 'SettledAt', 'SettledBy'],
+      'CollectedByName', 'AmountPaid', 'Method', 'PaymentNotes', 'Settled', 'SettledAt', 'SettledBy',
+      'NotifiedAt', 'NotifiedBy'],
     Settings: ['Key', 'Value'],
     Log: ['Timestamp', 'User', 'Action', 'Details']
   };
@@ -37,7 +38,11 @@ var CORE = (function () {
     PaymentMethods: 'Cash, Card, Bank transfer, Wallet',
     ReceiptSize: 'thermal',
     ReceiptFooter: 'Thank you for your payment.',
-    AutoGenerate: 'TRUE'
+    AutoGenerate: 'TRUE',
+    NotifyEnabled: 'TRUE',
+    PickupDay: '10',
+    CountryCode: '961',
+    NotifyTemplate: 'Dear {name}, your internet bill for {period} is {amount} ({package}). Our collector will pass by on {pickup_date}. Thank you, {company}'
   };
   var TOKEN_HOURS = 12;
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
@@ -444,6 +449,16 @@ var CORE = (function () {
     return { settled: done };
   }
 
+  /** Records that the bill message (WhatsApp) was sent for these receipts. */
+  function markNotified(env, p, user) {
+    var ids = (p.ReceiptIDs || []).map(str), now = env.now().toISOString(), done = [];
+    env.all('Receipts').forEach(function (r) {
+      if (ids.indexOf(str(r.ReceiptID)) < 0 || !canSee(user, r)) return;
+      done.push(env.update('Receipts', r.ReceiptID, { NotifiedAt: now, NotifiedBy: user.Username }));
+    });
+    return { notified: done };
+  }
+
   function saveUser(env, p, user) {
     var x = p.user || {};
     var username = str(x.Username);
@@ -485,6 +500,7 @@ var CORE = (function () {
   var ACTIONS = {
     bootstrap: { fn: bootstrap },
     collect: { fn: collect, write: true },
+    markNotified: { fn: markNotified, write: true },
     changePassword: { fn: changePassword, write: true },
     saveSettings: { fn: saveSettings, write: true, admin: true },
     savePlan: { fn: savePlan, write: true, admin: true },

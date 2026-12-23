@@ -95,6 +95,9 @@ On **Receipts → Unpaid**, the worker taps **Collect**, confirms the amount and
 - **Dashboard → Collections by worker** shows each worker's payments and amount for the month, today's total, and the cash they are **holding**.
 - **Collections** lets you filter by date range and worker and export to CSV. When a worker hands in cash, press **Received cash**. Their holding balance goes to zero and the receipts are marked `Settled`.
 
+### Bill messages on WhatsApp (free)
+After **Generate**, press **Send bill messages on WhatsApp**. You can also go to **Receipts → Bill messages**, which uses the current filters (for example Unpaid + December). Each tap opens WhatsApp with the message already written, and you press Send. Set the pickup day, country code and message text in **Settings → Notifications**, using the placeholders `{name} {amount} {package} {period} {pickup_date} {company} {phone} {receipt}`. Sent messages are recorded in the `NotifiedAt` / `NotifiedBy` columns of the Receipts sheet.
+
 ### Dashboard KPIs
 Active customers, new customers, monthly recurring revenue, amount billed for the month, collection rate, cash collected, total outstanding, cash held by workers, a 6-month billed-vs-collected chart, customers per package, and the latest payments.
 

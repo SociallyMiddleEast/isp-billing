@@ -26,6 +26,7 @@
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    wa: '<path d="M3 21l1.65-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-2-2l.8-1-1-2z"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>'
   };
   function icon(n) {
@@ -126,7 +127,7 @@
 
   function loadAll() {
     return api('bootstrap').then(function (d) {
-      S.user = d.user; S.settings = d.settings; S.plans = d.plans || []; S.receipts = d.receipts || [];
+      S.user = d.user; S.settings = Object.assign({}, CORE.DEFAULT_SETTINGS, d.settings || {}); S.plans = d.plans || []; S.receipts = d.receipts || [];
       S.customers = d.customers || []; S.users = d.users || [];
       store.set('isp-user', JSON.stringify(S.user));
       document.title = (S.settings.CompanyName || 'ISP') + ' — Billing';
@@ -364,7 +365,8 @@
   VIEWS.receipts = function (el) {
     var a = isAdmin(), f = S.f;
     if (f.rStatus === undefined) f.rStatus = 'Unpaid';
-    setTitle('Receipts', a ? '<button class="btn sm" data-gen>' + icon('plus') + '<span>Generate</span></button>' : '');
+    setTitle('Receipts', (CORE.isTrue(S.settings.NotifyEnabled) ? '<button class="btn sm" data-notify>' + icon('wa') + '<span>Bill messages</span></button>' : '') +
+      (a ? '<button class="btn sm" data-gen>' + icon('plus') + '<span>Generate</span></button>' : ''));
     var periods = {};
     S.receipts.forEach(function (r) { periods[str(r.PeriodStart).slice(0, 7)] = true; });
     var plist = Object.keys(periods).filter(Boolean).sort().reverse().map(function (k) { return { v: k, t: CORE.monthLabel(k) }; });
@@ -380,7 +382,7 @@
         return '<button class="chip' + (f.rStatus === s ? ' on' : '') + '" data-s="' + s + '">' + s + '</button>';
       }).join('') + '</div><span class="spacer"></span><span class="small muted" id="r-sum"></span></div>' +
       '<div class="list-card"><div class="list-head"><span>Customer</span><span>Package</span><span>Period</span><span class="right">Amount</span><span>Status</span><span></span></div><div class="list" id="r-list"></div></div>';
-    var shown = PAGE;
+    var shown = PAGE, currentRows = [];
     var draw = function () {
       var q = str(f.rQ).toLowerCase();
       var rows = S.receipts.filter(function (r) {
@@ -395,6 +397,7 @@
         if (f.rStatus === 'Unpaid') return (x.Area + x.CustomerName + x.PeriodStart).localeCompare(y.Area + y.CustomerName + y.PeriodStart);
         return (str(y.PaidAt) || y.PeriodStart).localeCompare(str(x.PaidAt) || x.PeriodStart);
       });
+      currentRows = rows;
       $('#r-sum').textContent = rows.length + ' receipt' + (rows.length === 1 ? '' : 's') + ' · ' + money(sum(rows, function (r) { return r.Amount; }));
       var list = $('#r-list');
       if (!rows.length) { list.innerHTML = '<div class="empty">No receipts match these filters.</div>'; return; }
@@ -425,6 +428,11 @@
     });
     on($('#r-list'), 'click', '[data-more]', function () { shown += PAGE; draw(); });
     var g = $('[data-gen]'); if (g) g.onclick = generateDialog;
+    var nb = $('[data-notify]'); if (nb) nb.onclick = function () {
+      var unpaid = currentRows.filter(function (r) { return r.Status === 'Unpaid'; });
+      if (!unpaid.length) { toast('No unpaid receipts in this list. Choose the Unpaid filter and a period.', true); return; }
+      notifyDialog(unpaid);
+    };
   };
 
   function generateDialog(month) {
@@ -464,8 +472,86 @@
           '<div class="small muted" style="margin:6px 0">' + esc(g[2]) + '</div>' +
           '<div class="small">' + list.slice(0, 200).map(esc).join('<br>') + (list.length > 200 ? '<br>…' : '') + '</div></details>';
       }).join('');
-    openModal({ title: 'Receipts generated', body: body, footer: '<button class="btn primary" data-close2>OK</button>',
-      mount: function (m) { $('[data-close2]', m).onclick = closeModal; } });
+    var canNotify = CORE.isTrue(S.settings.NotifyEnabled) && res.created.length;
+    openModal({ title: 'Receipts generated', body: body,
+      footer: (canNotify ? '<button class="btn good" data-notify>Send bill messages on WhatsApp (' + res.created.length + ')</button>' : '') + '<button class="btn primary" data-close2>OK</button>',
+      mount: function (m) {
+        $('[data-close2]', m).onclick = closeModal;
+        var n = $('[data-notify]', m);
+        if (n) n.onclick = function () {
+          var ids = res.created.map(function (r) { return r.ReceiptID; });
+          notifyDialog(S.receipts.filter(function (r) { return ids.indexOf(r.ReceiptID) >= 0; }));
+        };
+      } });
+  }
+
+  /* ================= WhatsApp bill messages (free, one tap each) ================= */
+  var NOTIFIED_KEY = 'isp-notified';
+  function localNotified() { try { return JSON.parse(store.get(NOTIFIED_KEY) || '{}'); } catch (e) { return {}; } }
+  function isNotified(r) { return !!r.NotifiedAt || !!localNotified()[r.ReceiptID]; }
+  /** Phone -> international digits for wa.me, e.g. "03 123 456" -> "9613123456". */
+  function waPhone(phone) {
+    var d = String(phone || '').replace(/[^\d+]/g, '');
+    if (!d) return '';
+    if (d.charAt(0) === '+') d = d.slice(1);
+    else if (d.indexOf('00') === 0) d = d.slice(2);
+    else {
+      var cc = String(S.settings.CountryCode || '961').replace(/\D/g, '');
+      if (!(cc && d.indexOf(cc) === 0 && d.length > cc.length + 6)) d = cc + d.replace(/^0+/, '');
+    }
+    d = d.replace(/\D/g, '');
+    return d.length >= 8 ? d : '';
+  }
+  function pickupDate(r) {
+    var mk = str(r.PeriodStart).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mk)) return '';
+    var day = Math.min(Math.max(parseInt(S.settings.PickupDay, 10) || 10, 1), new Date(+mk.slice(0, 4), +mk.slice(5), 0).getDate());
+    return day + ' ' + CORE.MONTHS[+mk.slice(5) - 1] + ' ' + mk.slice(0, 4);
+  }
+  function billMessage(r) {
+    var t = S.settings.NotifyTemplate || CORE.DEFAULT_SETTINGS.NotifyTemplate;
+    var vals = { name: r.CustomerName, amount: money(r.Amount), package: r.PlanName, period: r.PeriodLabel,
+      pickup_date: pickupDate(r), company: S.settings.CompanyName, receipt: r.ReceiptID, phone: S.settings.CompanyPhone };
+    return t.replace(/\{(\w+)\}/g, function (m, k) { return vals[k] !== undefined ? String(vals[k]) : m; });
+  }
+  function waLink(r) { var ph = waPhone(r.Phone); return ph ? 'https://wa.me/' + ph + '?text=' + encodeURIComponent(billMessage(r)) : ''; }
+
+  function notifyDialog(list) {
+    list = list.filter(function (r) { return r.Status === 'Unpaid'; })
+      .sort(function (a, b) { return (a.Area + a.CustomerName).localeCompare(b.Area + b.CustomerName); });
+    if (!list.length) { toast('No unpaid receipts to message.', true); return; }
+    var draw = function (m) {
+      var sent = list.filter(isNotified).length;
+      $('#nt-prog', m).textContent = sent + ' of ' + list.length + ' sent';
+      $('#nt-list', m).innerHTML = list.map(function (r) {
+        var link = waLink(r), done = isNotified(r);
+        return '<div class="item" style="grid-template-columns:1fr auto;padding:10px 0">' +
+          '<div><div class="name">' + esc(r.CustomerName) + (done ? ' <span class="badge paid">Sent</span>' : '') + '</div>' +
+          '<div class="meta">' + esc([r.Phone || 'No phone', r.Area, r.PeriodLabel, money(r.Amount)].filter(Boolean).join(' · ')) + '</div></div>' +
+          '<div class="acts">' + (link ? '<button class="btn sm ' + (done ? '' : 'good') + '" data-wa="' + esc(r.ReceiptID) + '">' + (done ? 'Send again' : 'WhatsApp') + '</button>'
+            : '<span class="badge held">No valid phone</span>') + '</div></div>';
+      }).join('');
+    };
+    openModal({
+      title: 'Send bill messages', wide: true,
+      body: '<div class="small muted">Tap <b>WhatsApp</b> for each customer: WhatsApp opens with the message written, then press Send. Works best from your phone. Free — no fees.</div>' +
+        '<div class="section-title">Message preview</div><div class="small" style="background:var(--muted-bg);border-radius:10px;padding:10px 12px;white-space:pre-wrap">' + esc(billMessage(list[0])) + '</div>' +
+        '<div class="row-gap"><b id="nt-prog"></b><span class="spacer"></span><span class="small muted">Change the text in Settings → Notifications</span></div><div id="nt-list"></div>',
+      footer: '<button class="btn primary" data-close2>Done</button>',
+      mount: function (m) {
+        $('[data-close2]', m).onclick = closeModal;
+        draw(m);
+        on(m, 'click', '[data-wa]', function (e, b) {
+          var r = list.filter(function (x) { return x.ReceiptID === b.getAttribute('data-wa'); })[0];
+          window.open(waLink(r), '_blank');
+          var loc = localNotified(); loc[r.ReceiptID] = new Date().toISOString(); store.set(NOTIFIED_KEY, JSON.stringify(loc));
+          draw(m);
+          api('markNotified', { ReceiptIDs: [r.ReceiptID] }).then(function (res) {
+            (res.notified || []).forEach(function (u) { replaceIn(S.receipts, 'ReceiptID', u); });
+          }, function () { /* older backend: remembered on this device only */ });
+        });
+      }
+    });
   }
 
   /* ================= dashboard ================= */
@@ -875,7 +961,7 @@
   VIEWS.settings = function (el) {
     var tab = S.f.sTab || 'general';
     setTitle('Settings');
-    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing']];
+    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing'], ['notify', 'Notifications']];
     el.innerHTML = '<div class="tabs">' + tabs.map(function (t) { return '<button class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="s-body"></div>';
     on(el, 'click', '[data-tab]', function (e, b) { S.f.sTab = b.getAttribute('data-tab'); render(); });
     SETTINGS[tab]($('#s-body'));
@@ -901,6 +987,38 @@
   }
 
   var SETTINGS = {
+    notify: function (el) {
+      settingsForm(el, [
+        { k: 'NotifyEnabled', label: 'Offer to send bill messages on WhatsApp after generating receipts', type: 'check' },
+        { k: 'PickupDay', label: 'Pickup day of the month', help: 'The collector passes on this day, e.g. 10' },
+        { k: 'CountryCode', label: 'Country code for phone numbers', help: '961 for Lebanon. Numbers like 03 123 456 become +961 3 123 456' },
+        { k: 'NotifyTemplate', label: 'Message', type: 'textarea', wide: true,
+          help: 'Placeholders: {name} {amount} {package} {period} {pickup_date} {company} {phone} {receipt}' }
+      ], 'Free: the app opens WhatsApp with the message already written for each customer, and you press Send. Nothing is sent without you.');
+      var sample = S.receipts.filter(function (r) { return r.Status === 'Unpaid'; })[0] ||
+        { CustomerName: 'Ali Saab', Amount: 25, PlanName: 'Home 50', PeriodLabel: CORE.monthLabel(thisMonth()), PeriodStart: thisMonth() + '-01', ReceiptID: 'R000001', Phone: '' };
+      var card = document.createElement('div');
+      card.className = 'card'; card.style.maxWidth = '760px';
+      card.innerHTML = '<h3>Preview</h3><div id="np-text" class="small" style="background:var(--muted-bg);border-radius:10px;padding:10px 12px;white-space:pre-wrap"></div>' +
+        '<div class="row-gap" style="margin-top:12px"><input id="np-phone" type="tel" placeholder="Your phone, e.g. 70 123 456" style="max-width:260px"><button class="btn" data-test>' + icon('wa') + 'Send me a test</button></div>';
+      el.appendChild(card);
+      var f = $('#set-form');
+      var upd = function () {
+        var x = formData(f), keep = S.settings;
+        S.settings = Object.assign({}, keep, { PickupDay: x.PickupDay, CountryCode: x.CountryCode, NotifyTemplate: x.NotifyTemplate });
+        $('#np-text').textContent = billMessage(sample);
+        S.settings = keep;
+      };
+      f.addEventListener('input', upd); upd();
+      $('[data-test]', card).onclick = function () {
+        var x = formData(f), keep = S.settings;
+        S.settings = Object.assign({}, keep, { PickupDay: x.PickupDay, CountryCode: x.CountryCode, NotifyTemplate: x.NotifyTemplate });
+        var link = waLink(Object.assign({}, sample, { Phone: $('#np-phone').value }));
+        S.settings = keep;
+        if (!link) { toast('Enter a valid phone number.', true); return; }
+        window.open(link, '_blank');
+      };
+    },
     general: function (el) {
       settingsForm(el, [
         { k: 'CompanyName', label: 'Company name' }, { k: 'CompanyPhone', label: 'Phone' },
