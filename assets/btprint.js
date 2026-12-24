@@ -60,11 +60,11 @@ var BTPrint = (function () {
   function connect(pickNew) {
     if (!supported()) return Promise.reject(new Error('NO_BT'));
     if (chr && device && device.gatt && device.gatt.connected && !pickNew) return Promise.resolve(chr);
-    return remembered().then(function (d) {
-      if (d && !pickNew) return d;
-      return navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES })
+    // Open the printer list immediately, still inside the user's tap (Bluefy/Safari-engine browsers require this).
+    var pick = (device && !pickNew) ? Promise.resolve(device)
+      : navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES })
         .catch(stage('Choosing the printer'));
-    }).then(function (d) {
+    return pick.then(function (d) {
       device = d;
       try { localStorage.setItem('bt-printer', d.name || 'Bluetooth printer'); } catch (e) { }
       return (d.gatt.connected ? Promise.resolve(d.gatt) : d.gatt.connect()).catch(stage('Connecting to ' + (d.name || 'the printer')));
@@ -159,8 +159,8 @@ var BTPrint = (function () {
   }
 
   function printReceipt(r, s, fmt, pickNew) {
-    var data = receiptBytes(r, s, fmt);
-    return connect(pickNew).then(function () { return send(data); }).catch(function (e) {
+    var conn = connect(pickNew), data = receiptBytes(r, s, fmt);
+    return conn.then(function () { return send(data); }).catch(function (e) {
       // One retry with a fresh connection if the link dropped between prints.
       if (e && e.stage && /Sending|Connecting/.test(e.stage) && device) {
         chr = null;

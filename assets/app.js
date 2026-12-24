@@ -308,9 +308,10 @@
         footer: '<button class="btn primary" data-close2>OK</button>', mount: function (m) { $('[data-close2]', m).onclick = closeModal; } });
       return;
     }
+    var job = BTPrint.printReceipt(r, S.settings, { money: money, date: fmtDate, dateTime: fmtDT }, pickNew);
     if (btn) btn.disabled = true;
     toast(BTPrint.name() && !pickNew ? 'Printing on ' + BTPrint.name() + '…' : 'Choose your printer…');
-    BTPrint.printReceipt(r, S.settings, { money: money, date: fmtDate, dateTime: fmtDT }, pickNew).then(function () {
+    job.then(function () {
       toast('Printed on ' + BTPrint.name());
     }, function (e) {
       var msg = e && e.message || String(e);
@@ -319,7 +320,7 @@
         '<div class="small">Check: printer switched on and charged · within 1–2 metres · <b>not</b> connected to the phone in iPhone Settings → Bluetooth (the app connects to it itself; if it shows "Connected" there, tap ⓘ → Forget This Device) · not connected to another phone or app.</div>' +
         '<div class="small muted">If it keeps failing, send this message and the printer model to support.</div>',
         footer: '<button class="btn" data-close2>Close</button><button class="btn primary" data-retry>Choose printer again</button>',
-        mount: function (m) { $('[data-close2]', m).onclick = closeModal; $('[data-retry]', m).onclick = function () { closeModal(); btPrint(r, null, true); }; } });
+        mount: function (m) { $('[data-close2]', m).onclick = closeModal; $('[data-retry]', m).onclick = function () { btPrint(r, null, true); closeModal(); }; } });
       BTPrint.forget();
     }).then(function () { if (btn) btn.disabled = false; });
   }
