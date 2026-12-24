@@ -57,13 +57,19 @@ var BTPrint = (function () {
       return list.filter(function (d) { return !saved || d.name === saved; })[0] || null;
     }, function () { return null; });
   }
+  var showAll = false;
   function connect(pickNew) {
     if (!supported()) return Promise.reject(new Error('NO_BT'));
     if (chr && device && device.gatt && device.gatt.connected && !pickNew) return Promise.resolve(chr);
     // Open the printer list immediately, still inside the user's tap (Bluefy/Safari-engine browsers require this).
     var pick = (device && !pickNew) ? Promise.resolve(device)
-      : navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES })
-        .catch(stage('Choosing the printer'));
+      : navigator.bluetooth.requestDevice(showAll ? { acceptAllDevices: true, optionalServices: SERVICES } : {
+          // Only list printers: devices offering a printer service, or with a typical printer name.
+          filters: SERVICES.map(function (u) { return { services: [u] }; }).concat(
+            ['P80', 'P58', 'Printer', 'PRINTER', 'MPT', 'BT', 'POS', 'RPP', 'MTP', 'XP-', 'Xprinter', 'PT-', 'HM-', 'GP-', 'Inner', 'MLP', 'QR', 'ZJ', 'JP', 'RONGTA', 'Bluetooth']
+              .map(function (n) { return { namePrefix: n }; })),
+          optionalServices: SERVICES
+        }).catch(stage('Choosing the printer'));
     return pick.then(function (d) {
       device = d;
       try { localStorage.setItem('bt-printer', d.name || 'Bluetooth printer'); } catch (e) { }
@@ -193,6 +199,6 @@ var BTPrint = (function () {
     });
   }
 
-  return { isIOS: isIOS, printViaApp: printViaApp, appLink: appLink, supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
+  return { showAll: function (v) { showAll = !!v; }, isIOS: isIOS, printViaApp: printViaApp, appLink: appLink, supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
     forget: function () { device = null; chr = null; try { localStorage.removeItem('bt-printer'); } catch (e) { } } };
 })();

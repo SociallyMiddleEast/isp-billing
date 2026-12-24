@@ -327,7 +327,17 @@
       toast('Printed on ' + BTPrint.name());
     }, function (e) {
       var msg = e && e.message || String(e);
-      if (/cancel|chosen|User cancelled|NotFoundError/i.test(msg) && !/Connecting|Sending|accept/.test(msg)) toast('No printer chosen.', true);
+      var choosing = /Choosing the printer/.test(msg);
+      if (choosing) openModal({ title: 'No printer selected', body:
+        '<div>The printer list closed without a printer chosen' + (BTPrint.isIOS() ? '. On iPhone, Bluefy often shows printers as codes instead of names.' : '.') + '</div>' +
+        (BTPrint.isIOS() ? '<div><b>Easiest on iPhone:</b> open the app in <b>Safari</b> instead and install the free <b>Mobile Print Util</b> app. Then <b>Print</b> sends the receipt to it and it prints on your printer.</div>' : '') +
+        '<div class="small muted">Or try again: make sure the printer is on and <b>not</b> connected in iPhone Settings → Bluetooth (tap ⓘ → Forget This Device).</div>',
+        footer: '<button class="btn" data-close2>Close</button><button class="btn" data-all>Show all devices</button><button class="btn primary" data-retry>Try again</button>',
+        mount: function (m) {
+          $('[data-close2]', m).onclick = closeModal;
+          $('[data-retry]', m).onclick = function () { BTPrint.showAll(false); btPrint(r, null, true); closeModal(); };
+          $('[data-all]', m).onclick = function () { BTPrint.showAll(true); btPrint(r, null, true); closeModal(); };
+        } });
       else openModal({ title: 'Printing failed', body: '<div><b>' + esc(msg) + '</b></div>' +
         '<div class="small">Check: printer switched on and charged · within 1–2 metres · <b>not</b> connected to the phone in iPhone Settings → Bluetooth (the app connects to it itself; if it shows "Connected" there, tap ⓘ → Forget This Device) · not connected to another phone or app.</div>' +
         '<div class="small muted">If it keeps failing, send this message and the printer model to support.</div>',
