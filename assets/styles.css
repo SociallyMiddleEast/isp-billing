@@ -218,7 +218,7 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 .receipt .r-total { border-top: 1px dashed #999; border-bottom: 1px dashed #999; margin: 10px 0; padding: 8px 0; font-size: 16px; }
 .receipt .r-stamp { text-align: center; margin: 10px auto; border: 2px solid #000; display: block; width: fit-content; padding: 4px 14px; font-weight: 800; letter-spacing: .15em; transform: rotate(-4deg); }
 .receipt .r-stamp.unpaid { border-style: dashed; }
-.receipt .r-foot { text-align: center; margin-top: 10px; font-size: 12px; }
+.receipt .r-foot { text-align: center; margin-top: 10px; font-size: 12px; white-space: pre-line; }
 
 #print-area { display: none; }
 @media print {
