@@ -290,8 +290,9 @@
 
   function printReceipt(r) {
     var size = (S.settings.ReceiptSize || 'thermal').toLowerCase();
-    var page = size === 'a4' ? 'A4' : size === 'a5' ? 'A5' : '80mm auto';
-    $('#page-size').textContent = '@page { size: ' + page + '; margin: ' + (size === 'thermal' ? '3mm' : '12mm') + '; }';
+    var page = size === 'a4' ? 'A4' : size === 'a5' ? 'A5' : size === 'thermal58' ? '58mm auto' : '80mm auto';
+    var margin = size === 'thermal58' ? '0 2mm' : size === 'thermal' ? '3mm' : '12mm';
+    $('#page-size').textContent = '@page { size: ' + page + '; margin: ' + margin + '; }';
     document.body.setAttribute('data-print', size);
     $('#print-area').innerHTML = receiptHTML(r);
     setTimeout(function () { window.print(); }, 50);
@@ -1024,7 +1025,7 @@
         { k: 'CompanyName', label: 'Company name' }, { k: 'CompanyPhone', label: 'Phone' },
         { k: 'CompanyAddress', label: 'Address', wide: true },
         { k: 'CurrencySymbol', label: 'Currency symbol', help: 'e.g. $, LBP, €' },
-        { k: 'ReceiptSize', label: 'Receipt print size', type: 'select', options: [{ v: 'thermal', t: 'Thermal printer (80 mm)' }, { v: 'a5', t: 'A5 paper' }, { v: 'a4', t: 'A4 paper' }] },
+        { k: 'ReceiptSize', label: 'Receipt print size', type: 'select', options: [{ v: 'thermal58', t: 'Thermal printer (58 mm)' }, { v: 'thermal', t: 'Thermal printer (80 mm)' }, { v: 'a5', t: 'A5 paper' }, { v: 'a4', t: 'A4 paper' }] },
         { k: 'ReceiptFooter', label: 'Receipt footer text', type: 'textarea', wide: true }
       ]);
     },

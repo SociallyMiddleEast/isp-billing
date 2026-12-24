@@ -226,6 +226,14 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
   #print-area { display: block !important; }
   #print-area .receipt { border: 0; border-radius: 0; padding: 0; }
   body[data-print="thermal"] #print-area .receipt { width: 72mm; font-size: 11.5px; }
+  body[data-print="thermal58"] #print-area .receipt { width: 48mm; font-size: 9.5px; line-height: 1.35; }
+  body[data-print="thermal58"] #print-area .receipt .r-head b { font-size: 12px; }
+  body[data-print="thermal58"] #print-area .receipt .r-title { letter-spacing: .12em; margin: 4px 0; }
+  body[data-print="thermal58"] #print-area .receipt .r-row { gap: 4px; }
+  body[data-print="thermal58"] #print-area .receipt .r-row span:last-child { word-break: break-word; }
+  body[data-print="thermal58"] #print-area .receipt .r-total { font-size: 11px; margin: 6px 0; padding: 5px 0; }
+  body[data-print="thermal58"] #print-area .receipt .r-stamp { padding: 2px 10px; margin: 6px auto; border-width: 1.5px; }
+  body[data-print="thermal58"] #print-area .receipt .r-foot { font-size: 9px; margin-top: 6px; }
   body[data-print="a5"] #print-area .receipt, body[data-print="a4"] #print-area .receipt { max-width: 120mm; margin: 0 auto; font-size: 13px; }
   html, body { background: #fff; }
 }
