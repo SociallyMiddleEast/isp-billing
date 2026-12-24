@@ -314,8 +314,12 @@
       toast('Printed on ' + BTPrint.name());
     }, function (e) {
       var msg = e && e.message || String(e);
-      if (/cancel|chosen|User cancelled/i.test(msg)) toast('No printer chosen.', true);
-      else toast('Could not print: ' + msg + ' Make sure the printer is on and close by.', true);
+      if (/cancel|chosen|User cancelled|NotFoundError/i.test(msg) && !/Connecting|Sending|accept/.test(msg)) toast('No printer chosen.', true);
+      else openModal({ title: 'Printing failed', body: '<div><b>' + esc(msg) + '</b></div>' +
+        '<div class="small">Check: printer switched on and charged · within 1–2 metres · <b>not</b> connected to the phone in iPhone Settings → Bluetooth (the app connects to it itself; if it shows "Connected" there, tap ⓘ → Forget This Device) · not connected to another phone or app.</div>' +
+        '<div class="small muted">If it keeps failing, send this message and the printer model to support.</div>',
+        footer: '<button class="btn" data-close2>Close</button><button class="btn primary" data-retry>Choose printer again</button>',
+        mount: function (m) { $('[data-close2]', m).onclick = closeModal; $('[data-retry]', m).onclick = function () { closeModal(); btPrint(r, null, true); }; } });
       BTPrint.forget();
     }).then(function () { if (btn) btn.disabled = false; });
   }

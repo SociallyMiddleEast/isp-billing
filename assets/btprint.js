@@ -8,26 +8,46 @@ var BTPrint = (function () {
     '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000ff00-0000-1000-8000-00805f9b34fb',
     '0000fff0-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb',
     '0000ae30-0000-1000-8000-00805f9b34fb', '0000ae00-0000-1000-8000-00805f9b34fb',
-    '0000ff10-0000-1000-8000-00805f9b34fb', '0000ffb0-0000-1000-8000-00805f9b34fb'
+    '0000ff10-0000-1000-8000-00805f9b34fb', '0000ffb0-0000-1000-8000-00805f9b34fb',
+    '0000fee7-0000-1000-8000-00805f9b34fb', '0000ffe5-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb',
+    '0000ab00-0000-1000-8000-00805f9b34fb', '0000eee0-0000-1000-8000-00805f9b34fb', '0000ff80-0000-1000-8000-00805f9b34fb'
   ];
   var device = null, chr = null;
 
   function supported() { return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); }
   function name() { return device ? (device.name || 'Bluetooth printer') : (localStorage.getItem('bt-printer') || ''); }
 
+  function stage(name) {
+    return function (e) {
+      var msg = e && (e.message || e.name) ? (e.message || e.name) : String(e);
+      var err = new Error(name + ' (' + msg + ')'); err.stage = name; err.raw = msg; throw err;
+    };
+  }
+  function writableIn(service) {
+    return service.getCharacteristics().then(function (cs) {
+      return cs.filter(function (c) { return c.properties.writeWithoutResponse || c.properties.write; })[0] || null;
+    }, function () { return null; });
+  }
+  // Ask for each known printer service one by one (some browsers, like Bluefy, don't list services in bulk).
   function findWritable(server) {
-    return server.getPrimaryServices().then(function (services) {
-      var i = 0;
-      function next() {
-        if (i >= services.length) throw new Error('This printer has no writable channel the app can use.');
-        var s = services[i++];
-        return s.getCharacteristics().then(function (cs) {
-          var c = cs.filter(function (c) { return c.properties.writeWithoutResponse || c.properties.write; })[0];
-          return c || next();
-        }, next);
-      }
-      return next();
-    });
+    var i = 0;
+    function tryKnown() {
+      if (i >= SERVICES.length) return tryAll();
+      var uuid = SERVICES[i++];
+      return server.getPrimaryService(uuid).then(writableIn, function () { return null; })
+        .then(function (c) { return c || tryKnown(); });
+    }
+    function tryAll() {
+      return server.getPrimaryServices().then(function (list) {
+        var j = 0;
+        function next() {
+          if (j >= list.length) throw new Error('no writable channel');
+          return writableIn(list[j++]).then(function (c) { return c || next(); });
+        }
+        return next();
+      });
+    }
+    return tryKnown();
   }
 
   function remembered() {
@@ -39,27 +59,43 @@ var BTPrint = (function () {
   }
   function connect(pickNew) {
     if (!supported()) return Promise.reject(new Error('NO_BT'));
-    if (chr && device && device.gatt.connected && !pickNew) return Promise.resolve(chr);
-    var pick = remembered().then(function (d) {
-      return (!d || pickNew) ? navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES }) : d;
-    });
-    return pick.then(function (d) {
+    if (chr && device && device.gatt && device.gatt.connected && !pickNew) return Promise.resolve(chr);
+    return remembered().then(function (d) {
+      if (d && !pickNew) return d;
+      return navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES })
+        .catch(stage('Choosing the printer'));
+    }).then(function (d) {
       device = d;
       try { localStorage.setItem('bt-printer', d.name || 'Bluetooth printer'); } catch (e) { }
-      return d.gatt.connected ? d.gatt : d.gatt.connect();
-    }).then(findWritable).then(function (c) { chr = c; return c; });
+      return (d.gatt.connected ? Promise.resolve(d.gatt) : d.gatt.connect()).catch(stage('Connecting to ' + (d.name || 'the printer')));
+    }).then(function (server) {
+      return findWritable(server).catch(stage('This printer doesn’t accept data from browsers'));
+    }).then(function (c) { chr = c; return c; });
   }
 
+  function writeChunk(part) {
+    // Try the write styles printers accept, in order, and remember the one that works.
+    var tries = [];
+    if (chr.properties.writeWithoutResponse && chr.writeValueWithoutResponse) tries.push(function () { return chr.writeValueWithoutResponse(part); });
+    if (chr.properties.write && chr.writeValueWithResponse) tries.push(function () { return chr.writeValueWithResponse(part); });
+    if (chr.writeValue) tries.push(function () { return chr.writeValue(part); });
+    if (chr.__how !== undefined) tries = [tries[chr.__how]].concat(tries.filter(function (_, k) { return k !== chr.__how; }));
+    var k = 0;
+    function attempt() {
+      if (k >= tries.length) return Promise.reject(new Error('write failed'));
+      var idx = k++;
+      return tries[idx]().then(function () { if (chr.__how === undefined) chr.__how = idx; }, attempt);
+    }
+    return attempt();
+  }
   function send(bytes) {
-    var size = chr.properties.write ? 180 : 20, off = 0;
+    var size = 20, off = 0;     // 20 bytes per packet works on every BLE printer
     function step() {
       if (off >= bytes.length) return Promise.resolve();
       var part = bytes.slice(off, off + size); off += size;
-      var p = chr.properties.write && chr.writeValueWithResponse ? chr.writeValueWithResponse(part)
-        : chr.writeValueWithoutResponse ? chr.writeValueWithoutResponse(part) : chr.writeValue(part);
-      return p.then(function () { return new Promise(function (r) { setTimeout(r, chr.properties.write ? 5 : 25); }); }).then(step);
+      return writeChunk(part).then(function () { return new Promise(function (r) { setTimeout(r, 20); }); }).then(step);
     }
-    return step();
+    return step().catch(stage('Sending the receipt'));
   }
 
   /* ---------- ESC/POS receipt ---------- */
@@ -123,7 +159,15 @@ var BTPrint = (function () {
   }
 
   function printReceipt(r, s, fmt, pickNew) {
-    return connect(pickNew).then(function () { return send(receiptBytes(r, s, fmt)); });
+    var data = receiptBytes(r, s, fmt);
+    return connect(pickNew).then(function () { return send(data); }).catch(function (e) {
+      // One retry with a fresh connection if the link dropped between prints.
+      if (e && e.stage && /Sending|Connecting/.test(e.stage) && device) {
+        chr = null;
+        return connect(false).then(function () { return send(data); });
+      }
+      throw e;
+    });
   }
 
   return { supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
