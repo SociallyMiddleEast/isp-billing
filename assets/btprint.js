@@ -104,15 +104,16 @@ var BTPrint = (function () {
       .replace(/[–—]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[^\x20-\x7e\n]/g, '?');
   }
   function Builder(width) {
-    var out = [];
+    var out = [], lines = [], st = { align: 'left', bold: false, big: false };
     var api = {
       raw: function () { for (var i = 0; i < arguments.length; i++) out.push(arguments[i]); return api; },
       text: function (s) { s = ascii(s); for (var i = 0; i < s.length; i++) out.push(s.charCodeAt(i)); return api; },
-      line: function (s) { return api.text((s || '') + '\n'); },
-      align: function (a) { return api.raw(0x1b, 0x61, a === 'center' ? 1 : a === 'right' ? 2 : 0); },
-      bold: function (on) { return api.raw(0x1b, 0x45, on ? 1 : 0); },
-      big: function (on) { return api.raw(0x1d, 0x21, on ? 0x11 : 0); },
-      tall: function (on) { return api.raw(0x1d, 0x21, on ? 0x01 : 0); },
+      line: function (s) { lines.push({ t: ascii(s || ''), align: st.align, bold: st.bold, big: st.big }); return api.text((s || '') + '\n'); },
+      align: function (a) { st.align = a; return api.raw(0x1b, 0x61, a === 'center' ? 1 : a === 'right' ? 2 : 0); },
+      bold: function (on) { st.bold = on; return api.raw(0x1b, 0x45, on ? 1 : 0); },
+      big: function (on) { st.big = on; return api.raw(0x1d, 0x21, on ? 0x11 : 0); },
+      tall: function (on) { st.big = on; return api.raw(0x1d, 0x21, on ? 0x01 : 0); },
+      lines: function () { return lines; },
       rule: function () { return api.line(new Array(width + 1).join('-')); },
       wrap: function (s, w) {   // text wrapped at w characters (default: full width)
         w = w || width;
@@ -155,8 +156,30 @@ var BTPrint = (function () {
     b.align('center').bold(true).big(true).line(paid ? 'PAID' : r.Status === 'Void' ? 'VOID' : 'UNPAID').big(false).bold(false);
     if (s.ReceiptFooter) b.line('').wrap(s.ReceiptFooter);
     b.align('left').line('').line('').line('').line('');
-    return b.bytes();
+    return fmt.asLines ? b.lines() : b.bytes();
   }
+
+  /* ---------- iPhone/iPad Safari: hand the receipt to the free "Mobile Print Util" app ---------- */
+  function esc(t) { return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;'); }
+  function receiptHTML(r, s, fmt) {
+    var lines = receiptBytes(r, s, { money: fmt.money, date: fmt.date, dateTime: fmt.dateTime, asLines: true });
+    var body = lines.map(function (l) {
+      var t = esc(l.t) || '&nbsp;';
+      if (l.bold) t = '<b>' + t + '</b>';
+      if (l.big) t = '<span style="font-size:150%">' + t + '</span>';
+      return l.align === 'center' ? '<div style="text-align:center">' + t + '</div>' : '<div>' + t + '</div>';
+    }).join('');
+    return '<span style="font-family:Courier,monospace;font-size:medium;">' + body + '<br><br></span>';
+  }
+  function isIOS() {
+    return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  }
+  function appLink(r, s, fmt) {
+    var html = receiptHTML(r, s, fmt);
+    var b64 = btoa(unescape(encodeURIComponent(html)));
+    return 'com.samathosoft.webprint://#deb64#' + b64;
+  }
+  function printViaApp(r, s, fmt) { window.location.href = appLink(r, s, fmt); }
 
   function printReceipt(r, s, fmt, pickNew) {
     var conn = connect(pickNew), data = receiptBytes(r, s, fmt);
@@ -170,6 +193,6 @@ var BTPrint = (function () {
     });
   }
 
-  return { supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
+  return { isIOS: isIOS, printViaApp: printViaApp, appLink: appLink, supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
     forget: function () { device = null; chr = null; try { localStorage.removeItem('bt-printer'); } catch (e) { } } };
 })();

@@ -299,6 +299,18 @@
     setTimeout(function () { window.print(); }, 50);
   }
 
+  var FMT = function () { return { money: money, date: fmtDate, dateTime: fmtDT }; };
+  function printMethod() {
+    var m = str(S.settings.PrintMethod || 'auto');
+    if (m === 'auto') return BTPrint.supported() ? 'bluetooth' : BTPrint.isIOS() ? 'app' : 'page';
+    return m;
+  }
+  function smartPrint(r, btn) {
+    var m = printMethod();
+    if (m === 'bluetooth') return btPrint(r, btn);
+    if (m === 'app') { BTPrint.printViaApp(r, S.settings, FMT()); return; }
+    printReceipt(r);
+  }
   function btPrint(r, btn, pickNew) {
     if (!BTPrint.supported()) {
       openModal({ title: 'Bluetooth printing', body: '<div>This browser can’t connect to Bluetooth printers. Safari on iPhone and iPad doesn’t allow it.</div>' +
@@ -331,7 +343,7 @@
     var a = isAdmin(), f = '';
     if (a && r.Status === 'Unpaid') f += '<button class="btn danger sm" data-void>Void</button><button class="btn sm" data-amt>Change amount</button>';
     if (a && (r.Status === 'Paid' || r.Status === 'Void')) f += '<button class="btn danger sm" data-reopen>' + (r.Status === 'Paid' ? 'Undo payment' : 'Restore') + '</button>';
-    f += '<span class="spacer"></span>' + (BTPrint.supported()
+    f += '<span class="spacer"></span>' + (printMethod() !== 'page'
       ? '<button class="btn sm ghost" data-print title="Print as page / PDF">PDF</button><button class="btn" data-btprint>' + icon('print') + 'Print</button>'
       : '<button class="btn" data-print>' + icon('print') + 'Print</button>');
     if (r.Status === 'Unpaid') f += '<button class="btn good" data-collect>' + icon('check') + 'Collect payment</button>';
@@ -342,7 +354,7 @@
       mount: function (m) {
         var b = function (s, fn) { var el = $(s, m); if (el) el.onclick = fn; };
         b('[data-print]', function () { printReceipt(r); });
-        b('[data-btprint]', function () { btPrint(r, this); });
+        b('[data-btprint]', function () { smartPrint(r, this); });
         b('[data-collect]', function () { collectDialog(r); });
         b('[data-reopen]', function () {
           confirmBox(r.Status === 'Paid' ? 'Undo payment?' : 'Restore receipt?', 'Receipt <b>' + esc(r.ReceiptID) + '</b> will go back to <b>Unpaid</b>' +
@@ -377,18 +389,21 @@
         '<label class="field">Method<select name="Method">' + opts(methods, methods[0]) + '</select></label>' +
         '<label class="field span2">Note (optional)<input name="PaymentNotes" placeholder="e.g. paid by neighbour"></label></form>' +
         '<div class="small muted">This will be recorded as collected by <b>' + esc(S.user.FullName) + '</b> now.</div>',
-      footer: '<button class="btn" data-cancel>Cancel</button><button class="btn good" data-ok>' + icon('check') + (BTPrint.supported() && !CORE.isFalse(S.settings.AutoPrint) ? 'Confirm & print' : 'Confirm payment received') + '</button>',
+      footer: '<button class="btn" data-cancel>Cancel</button><button class="btn good" data-ok>' + icon('check') + (printMethod() !== 'page' && !CORE.isFalse(S.settings.AutoPrint) ? 'Confirm & print' : 'Confirm payment received') + '</button>',
       mount: function (m) {
         $('[data-cancel]', m).onclick = function () { showReceipt(r.ReceiptID); };
         var go = function () {
           var f = formData($('#collect-form', m));
           var btn = $('[data-ok]', m); btn.disabled = true;
           // Bluetooth needs the tap itself to open the printer, so connect now, while the payment is saved.
-          var auto = BTPrint.supported() && !CORE.isFalse(S.settings.AutoPrint);
+          var method = printMethod(), auto = method !== 'page' && !CORE.isFalse(S.settings.AutoPrint);
+          var viaApp = auto && method === 'app';
+          if (viaApp) auto = false;
           var printer = auto ? BTPrint.connect().then(function () { return true; }, function () { return false; }) : Promise.resolve(false);
           act('collect', { ReceiptID: r.ReceiptID, AmountPaid: f.AmountPaid, Method: f.Method, PaymentNotes: f.PaymentNotes }, 'Payment recorded')
             .then(function (u) {
               replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID);
+              if (viaApp) { BTPrint.printViaApp(u, S.settings, FMT()); return; }
               printer.then(function (ok) {
                 if (!ok) { if (auto) toast('Payment recorded. Printer not connected: tap Print to try again.', true); return; }
                 btPrint(u, null);
@@ -1063,7 +1078,12 @@
         { k: 'CompanyName', label: 'Company name' }, { k: 'CompanyPhone', label: 'Phone' },
         { k: 'CompanyAddress', label: 'Address', wide: true },
         { k: 'CurrencySymbol', label: 'Currency symbol', help: 'e.g. $, LBP, €' },
-        { k: 'AutoPrint', label: 'Print the receipt automatically on the Bluetooth printer when a payment is confirmed', type: 'check' },
+        { k: 'PrintMethod', label: 'How receipts print', type: 'select', options: [
+          { v: 'auto', t: 'Automatic (best for this device)' },
+          { v: 'app', t: 'iPhone / iPad: Mobile Print Util app (works from Safari)' },
+          { v: 'bluetooth', t: 'Direct Bluetooth (Chrome on Android/laptop, Bluefy)' },
+          { v: 'page', t: 'Normal print / PDF' }] },
+        { k: 'AutoPrint', label: 'Print the receipt automatically when a payment is confirmed', type: 'check' },
         { k: 'ReceiptSize', label: 'Receipt print size', type: 'select', options: [{ v: 'thermal58', t: 'Thermal printer (58 mm)' }, { v: 'thermal', t: 'Thermal printer (80 mm)' }, { v: 'a5', t: 'A5 paper' }, { v: 'a4', t: 'A4 paper' }] },
         { k: 'ReceiptFooter', label: 'Receipt footer text', type: 'textarea', wide: true }
       ]);
