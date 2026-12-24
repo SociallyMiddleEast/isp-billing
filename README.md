@@ -98,6 +98,9 @@ On **Receipts → Unpaid**, the worker taps **Collect**, confirms the amount and
 ### Bill messages on WhatsApp (free)
 After **Generate**, press **Send bill messages on WhatsApp**. You can also go to **Receipts → Bill messages**, which uses the current filters (for example Unpaid + December). Each tap opens WhatsApp with the message already written, and you press Send. Set the pickup day, country code and message text in **Settings → Notifications**, using the placeholders `{name} {amount} {package} {period} {pickup_date} {company} {phone} {receipt}`. Sent messages are recorded in the `NotifiedAt` / `NotifiedBy` columns of the Receipts sheet.
 
+### Bluetooth receipt printer
+Every receipt has a **Bluetooth** button that prints directly to a 58 mm or 80 mm ESC/POS thermal printer (most cheap receipt printers use ESC/POS). This works in **Chrome** on Android or a laptop, and in the free **Bluefy** browser on iPhone/iPad. Safari can't connect to Bluetooth printers. You choose the printer once per session; after that each print goes straight to it. Line width is 32 characters for 58 mm and 48 for 80 mm, taken from the receipt size setting.
+
 ### Dashboard KPIs
 Active customers, new customers, monthly recurring revenue, amount billed for the month, collection rate, cash collected, total outstanding, cash held by workers, a 6-month billed-vs-collected chart, customers per package, and the latest payments.
 

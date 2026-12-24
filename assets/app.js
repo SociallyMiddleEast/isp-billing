@@ -27,6 +27,7 @@
     out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
     wa: '<path d="M3 21l1.65-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-2-2l.8-1-1-2z"/>',
+    bt: '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>'
   };
   function icon(n) {
@@ -298,13 +299,35 @@
     setTimeout(function () { window.print(); }, 50);
   }
 
+  function btPrint(r, btn, pickNew) {
+    if (!BTPrint.supported()) {
+      openModal({ title: 'Bluetooth printing', body: '<div>This browser can’t connect to Bluetooth printers. Safari on iPhone and iPad doesn’t allow it.</div>' +
+        '<div><b>iPhone / iPad:</b> install the free <b>Bluefy</b> browser from the App Store and open the app there:<br><code>' + esc(location.href.split('#')[0]) + '</code></div>' +
+        '<div><b>Android or laptop:</b> open the app in <b>Google Chrome</b>.</div>' +
+        '<div class="small muted">Turn the printer on first. You choose it once; after that every print goes straight to it.</div>',
+        footer: '<button class="btn primary" data-close2>OK</button>', mount: function (m) { $('[data-close2]', m).onclick = closeModal; } });
+      return;
+    }
+    if (btn) btn.disabled = true;
+    toast(BTPrint.name() && !pickNew ? 'Printing on ' + BTPrint.name() + '…' : 'Choose your printer…');
+    BTPrint.printReceipt(r, S.settings, { money: money, date: fmtDate, dateTime: fmtDT }, pickNew).then(function () {
+      toast('Printed on ' + BTPrint.name());
+    }, function (e) {
+      var msg = e && e.message || String(e);
+      if (/cancel|chosen|User cancelled/i.test(msg)) toast('No printer chosen.', true);
+      else toast('Could not print: ' + msg + ' Make sure the printer is on and close by.', true);
+      BTPrint.forget();
+    }).then(function () { if (btn) btn.disabled = false; });
+  }
+
   function showReceipt(id) {
     var r = S.receipts.filter(function (x) { return x.ReceiptID === id; })[0];
     if (!r) return;
     var a = isAdmin(), f = '';
     if (a && r.Status === 'Unpaid') f += '<button class="btn danger sm" data-void>Void</button><button class="btn sm" data-amt>Change amount</button>';
     if (a && (r.Status === 'Paid' || r.Status === 'Void')) f += '<button class="btn danger sm" data-reopen>' + (r.Status === 'Paid' ? 'Undo payment' : 'Restore') + '</button>';
-    f += '<span class="spacer"></span><button class="btn" data-print>' + icon('print') + 'Print</button>';
+    f += '<span class="spacer"></span><button class="btn" data-print>' + icon('print') + 'Print</button>' +
+      '<button class="btn" data-btprint>' + icon('bt') + 'Bluetooth</button>';
     if (r.Status === 'Unpaid') f += '<button class="btn good" data-collect>' + icon('check') + 'Collect payment</button>';
     var extra = r.Status === 'Paid' ? '<div class="small muted">' + (settled(r) ? 'Cash handed over to the office on ' + fmtDT(r.SettledAt) + '.' : 'Not yet handed over to the office.') +
       (r.PaymentNotes ? '<br>Note: ' + esc(r.PaymentNotes) : '') + '</div>' : (r.Status === 'Void' && r.PaymentNotes ? '<div class="small muted">Reason: ' + esc(r.PaymentNotes) + '</div>' : '');
@@ -313,6 +336,7 @@
       mount: function (m) {
         var b = function (s, fn) { var el = $(s, m); if (el) el.onclick = fn; };
         b('[data-print]', function () { printReceipt(r); });
+        b('[data-btprint]', function () { btPrint(r, this); });
         b('[data-collect]', function () { collectDialog(r); });
         b('[data-reopen]', function () {
           confirmBox(r.Status === 'Paid' ? 'Undo payment?' : 'Restore receipt?', 'Receipt <b>' + esc(r.ReceiptID) + '</b> will go back to <b>Unpaid</b>' +
