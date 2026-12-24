@@ -199,6 +199,40 @@ var BTPrint = (function () {
     });
   }
 
-  return { showAll: function (v) { showAll = !!v; }, isIOS: isIOS, printViaApp: printViaApp, appLink: appLink, supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
+  function connected() { return !!(chr && device && device.gatt && device.gatt.connected); }
+  function testBytes() {
+    var b = Builder(32);
+    b.raw(0x1b, 0x40).align('center').bold(true).line('PRINTER CONNECTED').bold(false)
+      .line(new Date().toLocaleString()).line('').line('').line('');
+    return b.bytes();
+  }
+  /** Open the device list, connect to the chosen device and check that it accepts print data. */
+  function find(all) {
+    showAll = !!all;
+    var prev = device, prevName = null; device = null; chr = null;
+    try { prevName = localStorage.getItem('bt-printer'); } catch (e) { }
+    return connect(true).then(function () { return send(testBytes()); }).then(function () { return name(); }, function (e) {
+      if (device && device.gatt && device.gatt.connected) try { device.gatt.disconnect(); } catch (x) { }
+      device = prev; chr = null;
+      try { prevName ? localStorage.setItem('bt-printer', prevName) : localStorage.removeItem('bt-printer'); } catch (x) { }
+      throw e;
+    });
+  }
+  function test() { return connect(false).then(function () { return send(testBytes()); }); }
+  function disconnect() {
+    try { if (device && device.gatt.connected) device.gatt.disconnect(); } catch (e) { }
+    device = null; chr = null;
+    try { localStorage.removeItem('bt-printer'); } catch (e) { }
+  }
+  /** Reconnect without the device list to a printer allowed before (Chrome; Bluefy with "background connections" on). */
+  function reconnect() {
+    return remembered().then(function (d) {
+      if (!d) return false;
+      device = d;
+      return d.gatt.connect().then(findWritable).then(function (c) { chr = c; return true; }, function () { return false; });
+    }, function () { return false; });
+  }
+
+  return { find: find, test: test, disconnect: disconnect, reconnect: reconnect, connected: connected, showAll: function (v) { showAll = !!v; }, isIOS: isIOS, printViaApp: printViaApp, appLink: appLink, supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
     forget: function () { device = null; chr = null; try { localStorage.removeItem('bt-printer'); } catch (e) { } } };
 })();

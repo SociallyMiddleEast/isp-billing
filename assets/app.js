@@ -332,11 +332,11 @@
         '<div>The printer list closed without a printer chosen' + (BTPrint.isIOS() ? '. On iPhone, Bluefy often shows printers as codes instead of names.' : '.') + '</div>' +
         (BTPrint.isIOS() ? '<div><b>Easiest on iPhone:</b> open the app in <b>Safari</b> instead and install the free <b>Mobile Print Util</b> app. Then <b>Print</b> sends the receipt to it and it prints on your printer.</div>' : '') +
         '<div class="small muted">Or try again: make sure the printer is on and <b>not</b> connected in iPhone Settings → Bluetooth (tap ⓘ → Forget This Device).</div>',
-        footer: '<button class="btn" data-close2>Close</button><button class="btn" data-all>Show all devices</button><button class="btn primary" data-retry>Try again</button>',
+        footer: '<button class="btn" data-close2>Close</button><a class="btn" href="' + (isAdmin() ? '#settings' : '#account') + '" data-setup>Printer setup</a><button class="btn primary" data-retry>Try again</button>',
         mount: function (m) {
           $('[data-close2]', m).onclick = closeModal;
           $('[data-retry]', m).onclick = function () { BTPrint.showAll(false); btPrint(r, null, true); closeModal(); };
-          $('[data-all]', m).onclick = function () { BTPrint.showAll(true); btPrint(r, null, true); closeModal(); };
+          $('[data-setup]', m).onclick = function () { if (isAdmin()) S.f.sTab = 'printer'; closeModal(); };
         } });
       else openModal({ title: 'Printing failed', body: '<div><b>' + esc(msg) + '</b></div>' +
         '<div class="small">Check: printer switched on and charged · within 1–2 metres · <b>not</b> connected to the phone in iPhone Settings → Bluetooth (the app connects to it itself; if it shows "Connected" there, tap ⓘ → Forget This Device) · not connected to another phone or app.</div>' +
@@ -1004,6 +1004,52 @@
     on(el, 'click', '[data-view]', function (e, x) { showReceipt(x.getAttribute('data-view')); });
   };
 
+  /* ================= printer setup ================= */
+  function printerPanel(el) {
+    var card = document.createElement('div');
+    card.className = 'card'; card.style.maxWidth = '620px';
+    el.appendChild(card);
+    var draw = function (msg, bad) {
+      if (!BTPrint.supported()) {
+        card.innerHTML = '<h3>Bluetooth printer</h3><div class="small">This browser can’t connect to Bluetooth devices' + (BTPrint.isIOS() ? ' (Safari on iPhone and iPad doesn’t allow websites to use Bluetooth).' : '.') + '</div>' +
+          (BTPrint.isIOS() ? '<div class="small" style="margin-top:8px"><b>Option 1:</b> open this app in the free <b>Bluefy</b> browser, then come back to this screen to find and connect your printer.<br><b>Option 2:</b> keep using Safari and install the free <b>Mobile Print Util</b> app; connect the printer inside that app, and <b>Print</b> here sends receipts to it.</div>'
+            : '<div class="small" style="margin-top:8px">Open the app in <b>Google Chrome</b> to connect a Bluetooth printer.</div>');
+        return;
+      }
+      var on = BTPrint.connected(), nm = BTPrint.name();
+      card.innerHTML = '<h3>Bluetooth printer</h3>' +
+        '<div class="row-gap" style="margin-bottom:12px">' + (on ? '<span class="badge paid">Connected</span><b>' + esc(nm) + '</b>' :
+          nm ? '<span class="badge unpaid">Not connected</span><span>Last used: <b>' + esc(nm) + '</b></span>' : '<span class="badge void">No printer</span>') + '</div>' +
+        (msg ? '<div class="small" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:' + (bad ? 'var(--bad-bg);color:var(--bad)' : 'var(--good-bg);color:var(--good)') + '">' + msg + '</div>' : '') +
+        '<div class="row-gap">' +
+        '<button class="btn primary" data-find>' + icon('bt') + 'Find printer</button>' +
+        (nm && !on ? '<button class="btn" data-reconnect>Reconnect</button>' : '') +
+        (on ? '<button class="btn" data-test>' + icon('print') + 'Test print</button><button class="btn danger" data-off>Disconnect</button>' : '') +
+        '</div>' +
+        '<div class="small muted" style="margin-top:12px">Turn the printer on first. <b>Find printer</b> lists nearby printers. If the list shows codes instead of names, pick one: the app tests it and tells you if it’s the printer. ' +
+        'If your printer doesn’t appear, use <a href="#" data-all>show all Bluetooth devices</a>.' +
+        (BTPrint.isIOS() ? ' On iPhone, the printer must <b>not</b> be connected in Settings → Bluetooth (tap ⓘ → Forget This Device).' : '') + '</div>';
+      var bind = function (sel, fn) { var x = $(sel, card); if (x) x.onclick = fn; };
+      var find = function (all) {
+        BTPrint.find(all).then(function (n) { draw('Connected to <b>' + esc(n) + '</b>. A test slip was printed. Receipts will now print on it.'); },
+          function (e) {
+            var m = e && e.message || String(e);
+            if (/Choosing/.test(m)) draw('No device selected.', true);
+            else if (/accept/.test(m)) draw('That device isn’t a printer (it doesn’t accept print data). Tap <b>Find printer</b> and pick another one.', true);
+            else draw('Could not connect: ' + esc(m) + '. Make sure the printer is on, close by and not connected to another phone or app.', true);
+          });
+      };
+      bind('[data-find]', function () { find(false); });
+      bind('[data-all]', function (e) { e.preventDefault(); find(true); });
+      bind('[data-test]', function () { BTPrint.test().then(function () { draw('Test slip printed.'); }, function (e) { draw('Test failed: ' + esc(e.message || e), true); }); });
+      bind('[data-off]', function () { BTPrint.disconnect(); draw('Printer disconnected.'); });
+      bind('[data-reconnect]', function () {
+        BTPrint.reconnect().then(function (ok) { ok ? draw('Reconnected to <b>' + esc(BTPrint.name()) + '</b>.') : find(false); });
+      });
+    };
+    draw();
+  }
+
   /* ================= account ================= */
   VIEWS.account = function (el) {
     setTitle('My account');
@@ -1014,6 +1060,7 @@
       '<label class="field">New password (min. 6)<input type="password" name="newPassword" autocomplete="new-password" required></label>' +
       '<div><button class="btn primary">Update password</button></div></form></div>' +
       '<div style="margin-top:16px"><button class="btn" data-out>' + icon('out') + 'Sign out</button></div>';
+    printerPanel(el);
     $('#pw-form').onsubmit = function (e) {
       e.preventDefault();
       act('changePassword', formData(e.target), 'Password updated').then(function () { e.target.reset(); });
@@ -1025,7 +1072,7 @@
   VIEWS.settings = function (el) {
     var tab = S.f.sTab || 'general';
     setTitle('Settings');
-    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing'], ['notify', 'Notifications']];
+    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing'], ['notify', 'Notifications'], ['printer', 'Printer']];
     el.innerHTML = '<div class="tabs">' + tabs.map(function (t) { return '<button class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="s-body"></div>';
     on(el, 'click', '[data-tab]', function (e, b) { S.f.sTab = b.getAttribute('data-tab'); render(); });
     SETTINGS[tab]($('#s-body'));
@@ -1051,6 +1098,7 @@
   }
 
   var SETTINGS = {
+    printer: function (el) { printerPanel(el); },
     notify: function (el) {
       settingsForm(el, [
         { k: 'NotifyEnabled', label: 'Offer to send bill messages on WhatsApp after generating receipts', type: 'check' },
