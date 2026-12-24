@@ -326,8 +326,9 @@
     var a = isAdmin(), f = '';
     if (a && r.Status === 'Unpaid') f += '<button class="btn danger sm" data-void>Void</button><button class="btn sm" data-amt>Change amount</button>';
     if (a && (r.Status === 'Paid' || r.Status === 'Void')) f += '<button class="btn danger sm" data-reopen>' + (r.Status === 'Paid' ? 'Undo payment' : 'Restore') + '</button>';
-    f += '<span class="spacer"></span><button class="btn" data-print>' + icon('print') + 'Print</button>' +
-      '<button class="btn" data-btprint>' + icon('bt') + 'Bluetooth</button>';
+    f += '<span class="spacer"></span>' + (BTPrint.supported()
+      ? '<button class="btn sm ghost" data-print title="Print as page / PDF">PDF</button><button class="btn" data-btprint>' + icon('print') + 'Print</button>'
+      : '<button class="btn" data-print>' + icon('print') + 'Print</button>');
     if (r.Status === 'Unpaid') f += '<button class="btn good" data-collect>' + icon('check') + 'Collect payment</button>';
     var extra = r.Status === 'Paid' ? '<div class="small muted">' + (settled(r) ? 'Cash handed over to the office on ' + fmtDT(r.SettledAt) + '.' : 'Not yet handed over to the office.') +
       (r.PaymentNotes ? '<br>Note: ' + esc(r.PaymentNotes) : '') + '</div>' : (r.Status === 'Void' && r.PaymentNotes ? '<div class="small muted">Reason: ' + esc(r.PaymentNotes) + '</div>' : '');
@@ -371,15 +372,23 @@
         '<label class="field">Method<select name="Method">' + opts(methods, methods[0]) + '</select></label>' +
         '<label class="field span2">Note (optional)<input name="PaymentNotes" placeholder="e.g. paid by neighbour"></label></form>' +
         '<div class="small muted">This will be recorded as collected by <b>' + esc(S.user.FullName) + '</b> now.</div>',
-      footer: '<button class="btn" data-cancel>Cancel</button><button class="btn good" data-ok>' + icon('check') + 'Confirm payment received</button>',
+      footer: '<button class="btn" data-cancel>Cancel</button><button class="btn good" data-ok>' + icon('check') + (BTPrint.supported() && !CORE.isFalse(S.settings.AutoPrint) ? 'Confirm & print' : 'Confirm payment received') + '</button>',
       mount: function (m) {
         $('[data-cancel]', m).onclick = function () { showReceipt(r.ReceiptID); };
         var go = function () {
           var f = formData($('#collect-form', m));
           var btn = $('[data-ok]', m); btn.disabled = true;
+          // Bluetooth needs the tap itself to open the printer, so connect now, while the payment is saved.
+          var auto = BTPrint.supported() && !CORE.isFalse(S.settings.AutoPrint);
+          var printer = auto ? BTPrint.connect().then(function () { return true; }, function () { return false; }) : Promise.resolve(false);
           act('collect', { ReceiptID: r.ReceiptID, AmountPaid: f.AmountPaid, Method: f.Method, PaymentNotes: f.PaymentNotes }, 'Payment recorded')
-            .then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID); },
-              function () { btn.disabled = false; loadAll().then(render); });
+            .then(function (u) {
+              replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID);
+              printer.then(function (ok) {
+                if (!ok) { if (auto) toast('Payment recorded. Printer not connected: tap Print to try again.', true); return; }
+                btPrint(u, null);
+              });
+            }, function () { btn.disabled = false; loadAll().then(render); });
         };
         $('[data-ok]', m).onclick = go;
         $('#collect-form', m).onsubmit = function (e) { e.preventDefault(); go(); };
@@ -1049,6 +1058,7 @@
         { k: 'CompanyName', label: 'Company name' }, { k: 'CompanyPhone', label: 'Phone' },
         { k: 'CompanyAddress', label: 'Address', wide: true },
         { k: 'CurrencySymbol', label: 'Currency symbol', help: 'e.g. $, LBP, €' },
+        { k: 'AutoPrint', label: 'Print the receipt automatically on the Bluetooth printer when a payment is confirmed', type: 'check' },
         { k: 'ReceiptSize', label: 'Receipt print size', type: 'select', options: [{ v: 'thermal58', t: 'Thermal printer (58 mm)' }, { v: 'thermal', t: 'Thermal printer (80 mm)' }, { v: 'a5', t: 'A5 paper' }, { v: 'a4', t: 'A4 paper' }] },
         { k: 'ReceiptFooter', label: 'Receipt footer text', type: 'textarea', wide: true }
       ]);

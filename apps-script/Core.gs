@@ -39,6 +39,7 @@ var CORE = (function () {
     ReceiptSize: 'thermal',
     ReceiptFooter: 'Thank you for your payment.',
     AutoGenerate: 'TRUE',
+    AutoPrint: 'TRUE',
     NotifyEnabled: 'TRUE',
     PickupDay: '10',
     CountryCode: '961',
@@ -553,7 +554,7 @@ var CORE = (function () {
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
-    addMonths: addMonths, normCustomer: normCustomer, num: num, str: str, isTrue: isTrue, list: list, round2: round2, MONTHS: MONTHS
+    addMonths: addMonths, normCustomer: normCustomer, num: num, str: str, isTrue: isTrue, isFalse: function (v) { return /^(false|no|n|0|off)$/i.test(str(v)); }, list: list, round2: round2, MONTHS: MONTHS
   };
 })();
 

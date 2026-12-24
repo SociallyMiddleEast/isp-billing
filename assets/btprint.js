@@ -30,10 +30,19 @@ var BTPrint = (function () {
     });
   }
 
+  function remembered() {
+    if (device || !navigator.bluetooth.getDevices) return Promise.resolve(device);
+    var saved = localStorage.getItem('bt-printer');
+    return navigator.bluetooth.getDevices().then(function (list) {
+      return list.filter(function (d) { return !saved || d.name === saved; })[0] || null;
+    }, function () { return null; });
+  }
   function connect(pickNew) {
     if (!supported()) return Promise.reject(new Error('NO_BT'));
-    var pick = (!device || pickNew) ? navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES })
-      : Promise.resolve(device);
+    if (chr && device && device.gatt.connected && !pickNew) return Promise.resolve(chr);
+    var pick = remembered().then(function (d) {
+      return (!d || pickNew) ? navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES }) : d;
+    });
     return pick.then(function (d) {
       device = d;
       try { localStorage.setItem('bt-printer', d.name || 'Bluetooth printer'); } catch (e) { }
@@ -117,6 +126,6 @@ var BTPrint = (function () {
     return connect(pickNew).then(function () { return send(receiptBytes(r, s, fmt)); });
   }
 
-  return { supported: supported, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
+  return { supported: supported, connect: function (n) { return connect(n); }, printReceipt: printReceipt, name: name, receiptBytes: receiptBytes,
     forget: function () { device = null; chr = null; try { localStorage.removeItem('bt-printer'); } catch (e) { } } };
 })();
