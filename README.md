@@ -56,6 +56,8 @@ The app uses these tabs. `setup()` creates any tab or column that is missing, so
 
 > "Anyone" only means the URL can be called. Every action except sign-in needs a valid token, and the token is signed with a secret key that stays in your script.
 
+> **Self-updating backend.** `Code.gs` loads `apps-script/Core.gs` from this GitHub repo (cached for 10 minutes), so changes to the business rules go live without pasting code again. If GitHub can't be reached, the copy of Core.gs inside the Apps Script project is used. Run `checkVersion` in the editor to see which version is active. To turn this off, set `CORE_URL` to `''` at the top of `Code.gs`. Only give push access to this repo to people you trust: anyone who can push can change what runs on your sheet.
+
 ### 2.3 Point the website at it
 Edit `app/config.js`:
 ```js

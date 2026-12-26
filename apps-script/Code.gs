@@ -17,7 +17,35 @@ var CONFIG = {
   USERS_SPREADSHEET_ID: ''
 };
 
+/* Self-updating (approved by the owner): the business rules are loaded from Core.gs in the GitHub repo,
+   so changes pushed there go live within ~10 minutes without pasting code here again.
+   If GitHub can't be reached, or the file looks wrong, the copy of Core.gs inside this project is used.
+   To turn this off, set CORE_URL to ''. Anyone who can push to the repo can change what runs here. */
+var CORE_URL = 'https://raw.githubusercontent.com/SociallyMiddleEast/isp-billing/main/apps-script/Core.gs';
+var coreLoaded_ = false;
+function loadCore_() {
+  if (coreLoaded_ || !CORE_URL) return;
+  coreLoaded_ = true;
+  try {
+    var cache = CacheService.getScriptCache();
+    var src = cache.get('core_src');
+    if (!src) {
+      var res = UrlFetchApp.fetch(CORE_URL, { muteHttpExceptions: true });
+      if (res.getResponseCode() !== 200) return;
+      src = res.getContentText();
+      if (src.length < 95000) cache.put('core_src', src, 600);
+    }
+    if (src.indexOf('var CORE = (function') < 0) return;
+    var fresh = (0, eval)(src + '\n;CORE');
+    if (fresh && typeof fresh.handle === 'function' && fresh.SCHEMA) CORE = fresh;
+  } catch (err) { /* keep the bundled Core.gs */ }
+}
+
+/** Run from the editor to see which version is active (bundled or from GitHub). */
+function checkVersion() { loadCore_(); Logger.log('Core version: ' + (CORE.VERSION || 'old')); }
+
 function doPost(e) {
+  loadCore_();
   var req;
   try { req = JSON.parse(e.postData.contents); }
   catch (x) { return json_({ ok: false, error: 'Bad request.' }); }
@@ -25,6 +53,7 @@ function doPost(e) {
 }
 
 function doGet() {
+  loadCore_();
   return json_({ ok: true, message: 'ISP Billing API is running.', version: CORE.VERSION || 'old' });
 }
 
@@ -34,6 +63,7 @@ function json_(o) {
 
 /** Run once from the editor: creates missing tabs/columns, default settings and (if needed) an admin. */
 function setup() {
+  loadCore_();
   var env = SheetEnv_();
   Object.keys(CORE.SCHEMA).forEach(function (t) { env.all(t); });
   var msg = CORE.ensureDefaults(env);
@@ -42,6 +72,7 @@ function setup() {
 
 /** Runs on the 1st of each month (after installMonthlyTrigger) and creates that month's receipts. */
 function monthlyJob() {
+  loadCore_();
   var env = SheetEnv_();
   if (!CORE.isTrue(CORE.getSettings(env).AutoGenerate)) return;
   env.withLock(function () {
