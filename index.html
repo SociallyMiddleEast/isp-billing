@@ -1,22 +1,306 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f3d63">
-  <title>ISP Billing</title>
-  <link rel="stylesheet" href="assets/styles.css?v=13">
-  <style id="page-size"></style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hani Sebaaly | Internet Provider</title>
+<meta name="description" content="Home and gaming internet for Mayaseh, Bikfaya and the villages around. Plans from $25 a month, payment at your door, support on WhatsApp.">
+<meta name="theme-color" content="#0b2e4d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly local provider, plain and confident.
+   IDEA: a signal tower on the ridge, beaming over the mountain villages it serves.
+   PICTURE: layered Mount Lebanon hills at dusk, houses with lit windows, tower with pulsing rings.
+   COLOUR+TYPE: deep night blue, signal teal, warm window-light amber; Sora headings, Manrope body.
+   LAYOUT: sticky bar, hero scene, packages, coverage, why us, steps, contact, footer. */
+:root{--night:#0b2e4d;--night2:#123f66;--teal:#12b3a8;--teal-d:#0c8a81;--amber:#f5b04a;--ink:#14212e;--ink2:#4a5868;--line:#e3e9ef;--bg:#f6f8fb;--card:#fff}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Sora,Manrope,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+a{color:inherit}.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:10px 20px;border-radius:12px;font-weight:700;text-decoration:none;border:2px solid transparent;cursor:pointer;font:inherit;font-weight:700;white-space:nowrap}
+.btn svg{width:19px;height:19px}.btn-teal{background:var(--teal);color:#fff}.btn-teal:hover{background:var(--teal-d)}
+.btn-line{border-color:rgba(255,255,255,.35);color:#fff}.btn-line:hover{background:rgba(255,255,255,.1)}
+.btn-dark{background:var(--night);color:#fff}.btn-dark:hover{background:var(--night2)}
+.eyebrow{color:var(--teal-d);font-weight:700;font-size:14px;margin-bottom:8px}
+section{padding:clamp(56px,7vw,96px) 0}.head{max-width:640px;margin-bottom:36px}.head h2{font-size:clamp(28px,4vw,40px)}.head p{color:var(--ink2);margin:12px 0 0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
 </head>
 <body>
-  <div id="app"><div class="boot">Loading…</div></div>
-  <div id="modal-root"></div>
-  <div id="toast" role="status" aria-live="polite"></div>
-  <div id="print-area"></div>
 
-  <script src="config.js?v=13"></script>
-  <script src="assets/core.js?v=13"></script>
-  <script src="assets/btprint.js?v=13"></script>
-  <script src="assets/app.js?v=13"></script>
+<style>
+.bar{position:sticky;top:0;z-index:20;background:rgba(11,46,77,.96);backdrop-filter:blur(8px);color:#fff}
+.bar .wrap{display:flex;align-items:center;gap:18px;height:68px}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;color:#fff}
+.logo i{width:38px;height:38px;border-radius:11px;background:var(--teal);display:grid;place-items:center}
+.logo svg{width:22px;height:22px}.logo b{font-family:Sora,Manrope,system-ui,sans-serif;font-size:17px;display:block;line-height:1.1}.logo small{font-size:12px;opacity:.75}
+.nav{display:flex;gap:4px;margin-left:auto}.nav a{padding:8px 12px;border-radius:9px;text-decoration:none;font-weight:600;font-size:15px;opacity:.9}.nav a:hover{background:rgba(255,255,255,.1)}
+.bar .btn{min-height:40px;padding:8px 14px;font-size:15px}
+.menu{display:none;margin-left:auto;background:none;border:0;color:#fff;width:44px;height:44px}
+@media(max-width:900px){.nav{display:none;position:absolute;top:68px;left:0;right:0;background:var(--night);flex-direction:column;padding:8px 16px 16px}.nav.open{display:flex}.menu{display:block}.bar .wa-top{display:none}}
+</style>
+<header class="bar">
+  <div class="wrap">
+    <a class="logo" href="#top"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M1.5 9a15 15 0 0 1 21 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="#fff"/></svg></i><span><b>Hani Sebaaly</b><small>Internet Provider</small></span></a>
+    <nav class="nav" id="nav"><a href="#packages">Packages</a><a href="#coverage">Coverage</a><a href="#why">Why us</a><a href="#contact">Contact</a></nav>
+    <a class="btn btn-teal wa-top" href="https://wa.me/96176464246" target="_blank" rel="noopener">WhatsApp</a>
+    <a class="btn btn-line" href="app/">Staff login</a>
+    <button class="menu" id="menu" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</header>
+
+<style>
+.hero{background:linear-gradient(180deg,var(--night) 0%,#143f68 62%,#1f5b84 100%);color:#fff;padding:clamp(40px,6vw,72px) 0 0;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:32px;align-items:end}
+.hero h1{font-size:clamp(34px,5.2vw,56px);font-weight:800;letter-spacing:-.02em}.hero h1 em{font-style:normal;color:var(--amber)}
+.hero p{font-size:18px;opacity:.88;max-width:520px;margin:18px 0 26px}
+.cta{display:flex;gap:12px;flex-wrap:wrap}
+.facts{display:flex;gap:22px;flex-wrap:wrap;margin:30px 0 clamp(36px,5vw,64px);padding:0;list-style:none}
+.facts li{display:flex;flex-direction:column;font-size:14px;opacity:.85}.facts b{font-family:Sora,Manrope,system-ui,sans-serif;font-size:24px;opacity:1;color:#fff}
+.scene{align-self:end;margin-bottom:-2px}.scene svg{width:100%;height:auto;display:block}
+.ring{transform-origin:298px 96px;animation:pulse 3s ease-out infinite;opacity:0}.ring.r2{animation-delay:1s}.ring.r3{animation-delay:2s}
+@keyframes pulse{0%{transform:scale(.3);opacity:.9}100%{transform:scale(2.6);opacity:0}}
+.win{animation:glow 4s ease-in-out infinite alternate}@keyframes glow{to{opacity:.55}}
+@media(max-width:860px){.hero .wrap{grid-template-columns:1fr}.facts{margin-bottom:8px}}
+</style>
+<section class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <div class="eyebrow" style="color:#7fe0d8">Mayaseh · Bikfaya · Mount Lebanon</div>
+      <h1>Steady internet for your village, <em>at a fair price</em></h1>
+      <p>Home and gaming packages for Mayaseh, Bikfaya and the villages around. Our collector passes by every month, and help is one WhatsApp message away.</p>
+      <div class="cta"><a class="btn btn-teal" href="#packages">See packages</a><a class="btn btn-line" href="#coverage">Check your area</a></div>
+      <ul class="facts"><li><b>$25</b>plans from, per month</li><li><b>16</b>villages covered</li><li><b>At your door</b>monthly payment</li></ul>
+    </div>
+    <div class="scene" aria-hidden="true">
+      <svg viewBox="0 0 600 380" preserveAspectRatio="xMidYMax meet">
+        <defs>
+          <linearGradient id="h1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b6c96"/><stop offset="1" stop-color="#1d5077"/></linearGradient>
+          <linearGradient id="h2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b4b72"/><stop offset="1" stop-color="#143c5e"/></linearGradient>
+          <linearGradient id="h3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f3352"/><stop offset="1" stop-color="#0b2a44"/></linearGradient>
+          <g id="house"><path d="M0 14 L14 2 L28 14 V32 H0 Z" fill="#e9eef3"/><path d="M-3 15 L14 0 L31 15" fill="none" stroke="#b5473a" stroke-width="5" stroke-linejoin="round"/><rect class="win" x="6" y="18" width="6" height="7" fill="#f5b04a"/><rect class="win" x="16" y="18" width="6" height="7" fill="#f5b04a" style="animation-delay:1.3s"/></g>
+        </defs>
+        <circle cx="520" cy="70" r="26" fill="#f5d78a" opacity=".9"/>
+        <path d="M0 230 C90 170 170 190 250 150 C320 115 390 140 470 120 C530 105 570 120 600 110 V380 H0Z" fill="url(#h1)"/>
+        <g transform="translate(298 96)">
+          <path d="M-14 120 L0 0 L14 120" fill="none" stroke="#dfe8ef" stroke-width="4"/><path d="M-10 85 H10 M-7 55 H7 M-4 28 H4 M-12 104 L7 70 M12 104 L-7 70" stroke="#dfe8ef" stroke-width="2.5"/>
+          <circle r="6" fill="#12b3a8"/>
+        </g>
+        <circle class="ring" cx="298" cy="96" r="30" fill="none" stroke="#7fe0d8" stroke-width="3"/>
+        <circle class="ring r2" cx="298" cy="96" r="30" fill="none" stroke="#7fe0d8" stroke-width="3"/>
+        <circle class="ring r3" cx="298" cy="96" r="30" fill="none" stroke="#7fe0d8" stroke-width="3"/>
+        <path d="M0 290 C80 240 150 260 230 232 C310 205 380 236 460 214 C530 196 570 210 600 204 V380 H0Z" fill="url(#h2)"/>
+        <use href="#house" transform="translate(70 246) scale(.9)"/><use href="#house" transform="translate(128 236) scale(.8)"/><use href="#house" transform="translate(410 214) scale(.85)"/><use href="#house" transform="translate(468 206) scale(.75)"/>
+        <path d="M0 340 C100 300 180 318 270 300 C360 282 440 310 520 296 C560 289 585 292 600 290 V380 H0Z" fill="url(#h3)"/>
+        <use href="#house" transform="translate(190 286)"/><use href="#house" transform="translate(240 280) scale(1.1)"/><use href="#house" transform="translate(330 290) scale(.95)"/><use href="#house" transform="translate(540 280) scale(.9)"/>
+        <g fill="#0c2a43"><path d="M30 352 l12 -34 12 34z"/><path d="M60 356 l9 -26 9 26z"/><path d="M570 340 l11 -30 11 30z"/><path d="M150 345 l9 -24 9 24z"/></g>
+        <path d="M0 380 V364 C150 350 450 350 600 364 V380Z" fill="#f6f8fb"/>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<style>
+.tabs{display:inline-flex;background:#e7edf3;border-radius:12px;padding:4px;margin-bottom:24px}
+.tabs button{border:0;background:none;font:inherit;font-weight:700;padding:10px 18px;border-radius:9px;cursor:pointer;color:var(--ink2);min-height:44px}
+.tabs button.on{background:#fff;color:var(--night);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.plans{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:16px}
+.plan{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:6px;position:relative}
+.plan.pop{border:2px solid var(--teal);box-shadow:0 12px 30px rgba(18,179,168,.15)}
+.plan .tag{position:absolute;top:-12px;left:20px;background:var(--teal);color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px}
+.plan .nm{font-weight:700;color:var(--ink2);font-size:14px}
+.plan .sp{font-family:Sora,Manrope,system-ui,sans-serif;font-size:40px;font-weight:800;color:var(--night);line-height:1}.plan .sp small{font-size:17px;font-weight:700;margin-left:4px}
+.plan .pr{font-size:15px;color:var(--ink2)}.plan .pr b{font-family:Sora,Manrope,system-ui,sans-serif;font-size:24px;color:var(--ink);white-space:nowrap}
+.plan ul{list-style:none;padding:0;margin:10px 0 16px;font-size:14px;color:var(--ink2);display:grid;gap:6px}
+.plan li::before{content:"✓";color:var(--teal-d);font-weight:800;margin-right:8px}
+.plan .btn{margin-top:auto;width:100%}
+.note{font-size:14px;color:var(--ink2);margin-top:18px}
+@media(max-width:560px){.plans{grid-template-columns:1fr 1fr;gap:10px}.plan{padding:16px 14px}.plan .sp{font-size:32px}.plan ul{font-size:13px}.plan .btn{padding:8px 10px;font-size:14px;white-space:normal;text-align:center}.plan .tag{left:12px}}
+</style>
+<section id="packages">
+  <div class="wrap">
+    <div class="head"><div class="eyebrow">Packages</div><h2>Pick the speed that fits your home</h2><p>Monthly plans, prices in US dollars. Ask us anything about a plan on WhatsApp.</p></div>
+    <div class="tabs" role="tablist"><button class="on" data-g="home" role="tab" aria-selected="true">Home</button><button data-g="gaming" role="tab" aria-selected="false">Gaming</button></div>
+    <div class="plans" id="plans"></div>
+    <p class="note">Not sure which one you need? Send us a message and we’ll recommend a package for your home.</p>
+  </div>
+</section>
+
+<style>
+#coverage{background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.cov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:40px;align-items:start}
+.find{display:flex;gap:10px;margin:22px 0 10px;flex-wrap:wrap}
+.find input{flex:1 1 220px;min-height:48px;border:1.5px solid #cfd8e2;border-radius:12px;padding:10px 14px;font:inherit;font-size:16px}
+.find input:focus{outline:2px solid var(--teal);border-color:var(--teal)}
+.ans{min-height:26px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{padding:8px 14px;border-radius:999px;background:#eef6f6;color:#0b5f59;font-weight:600;font-size:15px;border:1px solid #cfe9e7}
+.chip.hit{background:var(--teal);color:#fff;border-color:var(--teal)}
+@media(max-width:860px){.cov{grid-template-columns:1fr;gap:24px}}
+</style>
+<section id="coverage">
+  <div class="wrap cov">
+    <div class="head" style="margin:0"><div class="eyebrow">Coverage</div><h2>We’re already in your area</h2><p>Type your village to check. If it isn’t listed, message us and we’ll check whether we can reach you.</p>
+      <div class="find"><input id="vq" placeholder="Your village, e.g. Bikfaya" aria-label="Your village"></div>
+      <div class="ans" id="vans" aria-live="polite"></div>
+    </div>
+    <div class="chips" id="chips"></div>
+  </div>
+</section>
+
+<style>
+.why{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.why div{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
+.why i{width:46px;height:46px;border-radius:13px;background:#e3f6f4;display:grid;place-items:center;margin-bottom:14px}
+.why i svg{width:24px;height:24px;stroke:var(--teal-d)}
+.why h3{font-size:18px;margin-bottom:6px}.why p{margin:0;color:var(--ink2);font-size:15px}
+@media(max-width:960px){.why{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.why{grid-template-columns:1fr}}
+</style>
+<section id="why">
+  <div class="wrap">
+    <div class="head"><div class="eyebrow">Why us</div><h2>A local provider that answers</h2></div>
+    <div class="why">
+      <div><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-7h6v7"/></svg></i><h3>Right here</h3><p>Our team lives and works in the villages we serve, so help reaches you fast.</p></div>
+      <div><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></i><h3>Pay at your door</h3><p>Our collector passes every month with a printed receipt. No trips, no queues.</p></div>
+      <div><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg></i><h3>Pay your way</h3><p>Cash, Whish, NEO or MyMonty, whichever is easier for you.</p></div>
+      <div><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l1.65-4.7A8.5 8.5 0 1 1 8 19.6z"/></svg></i><h3>Help on WhatsApp</h3><p>Slow connection or a question about your bill? Message us and we’ll sort it out.</p></div>
+    </div>
+  </div>
+</section>
+
+<style>
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;counter-reset:s}
+.steps div{background:var(--night);color:#fff;border-radius:18px;padding:26px;position:relative}
+.steps div::before{counter-increment:s;content:counter(s);font-family:Sora,Manrope,system-ui,sans-serif;font-weight:800;font-size:44px;color:var(--amber);display:block;line-height:1;margin-bottom:12px}
+.steps h3{font-size:19px;margin-bottom:6px}.steps p{margin:0;opacity:.82;font-size:15px}
+@media(max-width:760px){.steps{grid-template-columns:1fr}}
+</style>
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="head"><div class="eyebrow">Getting connected</div><h2>Three steps to get online</h2></div>
+    <div class="steps">
+      <div><h3>Message us</h3><p>Tell us your village and the package you want, on WhatsApp or with the form below.</p></div>
+      <div><h3>We install</h3><p>We come to your home and set up your connection.</p></div>
+      <div><h3>You’re online</h3><p>Use it from day one. You’ll receive your bill on WhatsApp and pay when our collector passes.</p></div>
+    </div>
+  </div>
+</section>
+
+<style>
+#contact{background:#fff;border-top:1px solid var(--line)}
+.ct{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:40px}
+.ways{display:grid;gap:12px;margin-top:24px}
+.way{display:flex;gap:14px;align-items:center;padding:16px;border:1px solid var(--line);border-radius:14px;text-decoration:none}
+.way:hover{border-color:var(--teal)}.way i{width:44px;height:44px;border-radius:12px;background:var(--night);display:grid;place-items:center;flex:none}
+.way i svg{width:22px;height:22px;stroke:#fff}.way small{display:block;color:var(--ink2);font-size:13px}.way b{font-size:17px;white-space:nowrap}
+form.req{background:var(--bg);border:1px solid var(--line);border-radius:18px;padding:24px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+form.req label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+form.req input,form.req select,form.req textarea{min-height:46px;border:1.5px solid #cfd8e2;border-radius:11px;padding:10px 12px;font:inherit;font-size:16px;background:#fff}
+form.req textarea{min-height:96px;resize:vertical}form.req .full{grid-column:1/-1}
+form.req input:focus,form.req select:focus,form.req textarea:focus{outline:2px solid var(--teal);border-color:var(--teal)}
+.hint{font-size:13px;color:var(--ink2)}
+@media(max-width:860px){.ct{grid-template-columns:1fr}}@media(max-width:520px){form.req{grid-template-columns:1fr}}
+</style>
+<section id="contact">
+  <div class="wrap ct">
+    <div>
+      <div class="head" style="margin:0"><div class="eyebrow">Contact</div><h2>Ask for a connection</h2><p>Fill in the form and it opens WhatsApp with your request written, or reach us directly.</p></div>
+      <div class="ways">
+        <a class="way" href="https://wa.me/96176464246" target="_blank" rel="noopener"><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l1.65-4.7A8.5 8.5 0 1 1 8 19.6z"/></svg></i><span><small>WhatsApp</small><b>+961 76 464 246</b></span></a>
+        <a class="way" href="tel:+96176464246"><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg></i><span><small>Call us</small><b>+961 76 464 246</b></span></a>
+        <div class="way"><i><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg></i><span><small>Office</small><b>Mayassa, Mount Lebanon</b></span></div>
+      </div>
+    </div>
+    <form class="req" id="req">
+      <label>Full name<input name="name" required autocomplete="name"></label>
+      <label>Phone<input name="phone" type="tel" required autocomplete="tel" placeholder="e.g. 70 123 456"></label>
+      <label>Village<input name="village" list="vlist" required placeholder="e.g. Bikfaya"><datalist id="vlist"></datalist></label>
+      <label>Package<select name="plan" id="planSel"><option value="">Not sure yet</option></select></label>
+      <label class="full">Message (optional)<textarea name="msg" placeholder="Street or building, best time to call…"></textarea></label>
+      <div class="full" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn btn-teal" type="submit">Send on WhatsApp</button><span class="hint">Opens WhatsApp with your request ready to send.</span></div>
+    </form>
+  </div>
+</section>
+
+<style>
+footer{background:var(--night);color:#cfdbe6;padding:40px 0 28px;font-size:15px}
+footer .wrap{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;justify-content:space-between}
+footer nav{display:flex;gap:16px;flex-wrap:wrap}footer nav a{text-decoration:none}footer nav a:hover{color:#fff}
+.copy{width:100%;border-top:1px solid rgba(255,255,255,.12);padding-top:18px;font-size:13px;opacity:.7}
+</style>
+<footer>
+  <div class="wrap">
+    <a class="logo" href="#top"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M1.5 9a15 15 0 0 1 21 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="#fff"/></svg></i><span><b>Hani Sebaaly</b><small>Internet Provider · Mayassa</small></span></a>
+    <nav><a href="#packages">Packages</a><a href="#coverage">Coverage</a><a href="#why">Why us</a><a href="#contact">Contact</a><a href="https://wa.me/96176464246" target="_blank" rel="noopener">WhatsApp</a><a href="app/">Staff login</a></nav>
+    <div class="copy">© <span id="yr"></span> Hani Sebaaly Internet Provider. All rights reserved.</div>
+  </div>
+</footer>
+
+<script>
+{
+  const WA = '96176464246';
+  const PLANS = {
+    home: [
+      { n: 'MOBI-2M', s: 2, p: 25, f: ['Browsing, email, WhatsApp', 'Good for 1–2 people'] },
+      { n: 'MOBI-4M', s: 4, p: 30, f: ['Video calls and social media', 'Good for a small family'], pop: true },
+      { n: 'MOBI-6M', s: 6, p: 40, f: ['HD streaming', 'Several devices at once'] },
+      { n: 'MOBI-8M', s: 8, p: 55, f: ['Streaming on many screens', 'Working from home'] },
+      { n: 'MOBI-10M', s: 10, p: 60, f: ['Busy households', 'Large downloads'] },
+      { n: 'MOBI-12M', s: 12, p: 75, f: ['Our fastest home plan', 'Many users and devices'] }
+    ],
+    gaming: [
+      { n: 'MOBI-GAMING-4M', s: 4, p: 50, f: ['Made for online gaming', 'Voice chat while you play'] },
+      { n: 'MOBI-GAMING-6M', s: 6, p: 60, f: ['Gaming plus streaming', 'Faster game downloads'], pop: true },
+      { n: 'MOBI-GAMING-8M', s: 8, p: 80, f: ['Our top gaming plan', 'Gaming, streaming and calls together'] }
+    ]
+  };
+  const AREAS = ['Ain El Kharoube', 'Bikfaya', 'Chwaya', 'Chweir', 'Daraya', 'Deir Chomra', 'Delb', 'Dhour', 'Dowar', 'Feytroun', 'Hemleya', 'Kleiaat', 'Mar Boutros', 'Mayaseh', 'Sfayla', 'Wede Chahine'];
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const wa = t => 'https://wa.me/' + WA + '?text=' + encodeURIComponent(t);
+
+  const plansEl = document.getElementById('plans');
+  const drawPlans = g => {
+    plansEl.innerHTML = PLANS[g].map(x => '<div class="plan' + (x.pop ? ' pop' : '') + '">' + (x.pop ? '<span class="tag">Recommended</span>' : '') +
+      '<div class="nm">' + esc(x.n) + '</div><div class="sp">' + x.s + '<small>Mbps</small></div>' +
+      '<div class="pr"><b>$' + x.p + '</b> / month</div><ul>' + x.f.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' +
+      '<a class="btn ' + (x.pop ? 'btn-teal' : 'btn-dark') + '" href="' + wa('Hello, I would like to subscribe to ' + x.n + ' ($' + x.p + '/month). My village: ') + '" target="_blank" rel="noopener">Ask for this plan</a></div>').join('');
+  };
+  drawPlans('home');
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+    drawPlans(b.dataset.g);
+  }));
+
+  const chips = document.getElementById('chips'), ans = document.getElementById('vans');
+  chips.innerHTML = AREAS.map(a => '<span class="chip">' + esc(a) + '</span>').join('');
+  document.getElementById('vlist').innerHTML = AREAS.map(a => '<option value="' + esc(a) + '">').join('');
+  const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '');
+  document.getElementById('vq').addEventListener('input', e => {
+    const q = norm(e.target.value);
+    let hits = 0;
+    chips.querySelectorAll('.chip').forEach(c => { const on = q.length > 1 && norm(c.textContent).includes(q); c.classList.toggle('hit', on); hits += on; });
+    ans.innerHTML = q.length < 2 ? '' : hits ? '<span style="color:var(--teal-d)">✓ Yes, we cover it. <a href="#packages">Pick a package</a></span>'
+      : 'Not on our list yet. <a href="' + wa('Hello, do you cover ' + e.target.value + '?') + '" target="_blank" rel="noopener">Ask us on WhatsApp</a>';
+  });
+
+  const sel = document.getElementById('planSel');
+  sel.innerHTML += [...PLANS.home, ...PLANS.gaming].map(x => '<option>' + esc(x.n) + ' · $' + x.p + '/month</option>').join('');
+  document.getElementById('req').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    const t = 'Hello, I would like an internet connection.\nName: ' + f.name + '\nPhone: ' + f.phone + '\nVillage: ' + f.village +
+      '\nPackage: ' + (f.plan || 'Not sure yet') + (f.msg ? '\nNote: ' + f.msg : '');
+    window.open(wa(t), '_blank');
+  });
+
+  const menu = document.getElementById('menu'), nav = document.getElementById('nav');
+  menu.addEventListener('click', () => { const o = nav.classList.toggle('open'); menu.setAttribute('aria-expanded', o); });
+  nav.addEventListener('click', e => { if (e.target.tagName === 'A') nav.classList.remove('open'); });
+  document.getElementById('yr').textContent = new Date().getFullYear();
+}
+</script>
 </body>
 </html>

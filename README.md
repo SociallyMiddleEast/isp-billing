@@ -1,5 +1,11 @@
 # ISP Billing
 
+This repo holds two things:
+- **The public website** (`index.html` at the root) at `https://<user>.github.io/isp-billing/`, with packages, coverage and a contact form that opens WhatsApp. Its **Staff login** button opens the app.
+- **The billing app** in `app/` at `https://<user>.github.io/isp-billing/app/`.
+
+To change the packages or villages shown on the website, edit the `PLANS` and `AREAS` lists near the bottom of `index.html`.
+
 A web app for a local internet provider. It runs on **GitHub Pages**, and **Google Sheets** is the database.
 
 - **Admins** see the dashboard and KPIs, manage customers and their configuration, define subscription types and packages (monthly or yearly), manage users, generate receipts, and see what each worker has collected.
@@ -8,7 +14,7 @@ A web app for a local internet provider. It runs on **GitHub Pages**, and **Goog
 
 ```
 Browser (GitHub Pages)  ──HTTPS──▶  Google Apps Script web app  ──▶  Google Sheet
-index.html, assets/*                apps-script/Code.gs + Core.gs     Users, Plans, Customers,
+app/index.html, app/assets/*        apps-script/Code.gs + Core.gs     Users, Plans, Customers,
                                                                       Receipts, Settings, Log
 ```
 
@@ -41,7 +47,7 @@ The app uses these tabs. `setup()` creates any tab or column that is missing, so
 ### 2.2 Add the backend script
 1. In the sheet, go to **Extensions → Apps Script**.
 2. Replace the contents of `Code.gs` with `apps-script/Code.gs` from this repo.
-3. Click **+ → Script** and name the new file `Core`. Paste the contents of `apps-script/Core.gs` into it. (`Core.gs` is identical to `assets/core.js`; the browser also uses it for shared helpers.)
+3. Click **+ → Script** and name the new file `Core`. Paste the contents of `apps-script/Core.gs` into it. (`Core.gs` is identical to `app/assets/core.js`; the browser also uses it for shared helpers.)
 4. Choose the function **`setup`** and click **Run**. Approve the permissions. The script then creates the missing tabs, adds the default settings and, **only if there is no admin user**, creates `admin` / `admin123`.
 5. **Deploy → New deployment → ⚙ → Web app**
    - Execute as: **Me**
@@ -51,7 +57,7 @@ The app uses these tabs. `setup()` creates any tab or column that is missing, so
 > "Anyone" only means the URL can be called. Every action except sign-in needs a valid token, and the token is signed with a secret key that stays in your script.
 
 ### 2.3 Point the website at it
-Edit `config.js`:
+Edit `app/config.js`:
 ```js
 window.APP_CONFIG = { API_URL: 'https://script.google.com/macros/s/XXXX/exec' };
 ```
@@ -62,7 +68,7 @@ In Apps Script, run **`installMonthlyTrigger`** once. On the 1st of every month 
 ---
 
 ## 2. Publish on GitHub Pages
-1. Create a repository (for example `isp-billing`) and upload every file in this folder (keep the `assets/` folder).
+1. Create a repository (for example `isp-billing`) and upload every file in this folder (keep the `app/` and `apps-script/` folders).
 2. Open **Settings → Pages → Build and deployment**, set **Deploy from a branch**, choose `main` / `(root)`, and save.
 3. The app will be at `https://<your-user>.github.io/isp-billing/`. On phones, use **Add to Home Screen** to open it like an app.
 
