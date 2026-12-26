@@ -107,6 +107,13 @@ After **Generate**, press **Send bill messages on WhatsApp**. You can also go to
 ### Bluetooth receipt printer
 Every receipt has a **Bluetooth** button that prints directly to a 58 mm or 80 mm ESC/POS thermal printer (most cheap receipt printers use ESC/POS). This works in **Chrome** on Android or a laptop, and in the free **Bluefy** browser on iPhone/iPad. Safari can't connect to Bluetooth printers. You choose the printer once per session; after that each print goes straight to it. Line width is 32 characters for 58 mm and 48 for 80 mm, taken from the receipt size setting.
 
+### Customer accounts and online payments
+- Customers log in at `/account/` (the **My account** button on the website) with their **customer number or phone** and a password.
+- To give a customer access: **Customers → (customer) → Set up online account**. The app suggests a password and lets you send the login on WhatsApp.
+- In their account, customers see their package, amount due and all bills. They can **pay with Whish, NEO, MyMonty or another method** you set up under **Settings → Online payments**. They send the money, tap **I've sent the payment**, and the bill shows under **Receipts → Paid online** with a notice on the dashboard. You check your account, then press **Confirm payment** or **Not received**.
+- Customers' passwords are stored hashed in the `PortalPassword` column of Customers. A customer can only see their own bills.
+- A **Daily usage** card is reserved on the customer dashboard for later.
+
 ### Dashboard KPIs
 Active customers, new customers, monthly recurring revenue, amount billed for the month, collection rate, cash collected, total outstanding, cash held by workers, a 6-month billed-vs-collected chart, customers per package, and the latest payments.
 

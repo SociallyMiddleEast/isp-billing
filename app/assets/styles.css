@@ -241,3 +241,5 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 @media (max-width: 860px) { .mobile-only { display: inline-flex !important; } #view-actions .btn span { display: none; } }
 code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; font-size: .92em; }
 .table th.right { text-align: right; }
+
+.badge.claimed { background: #e6f1fb; color: #1662a3; }

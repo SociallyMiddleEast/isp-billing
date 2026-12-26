@@ -25,7 +25,7 @@ function doPost(e) {
 }
 
 function doGet() {
-  return json_({ ok: true, message: 'ISP Billing API is running.' });
+  return json_({ ok: true, message: 'ISP Billing API is running.', version: CORE.VERSION || 'old' });
 }
 
 function json_(o) {

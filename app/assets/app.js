@@ -357,15 +357,30 @@
       ? '<button class="btn sm ghost" data-print title="Print as page / PDF">PDF</button><button class="btn" data-btprint>' + icon('print') + 'Print</button>'
       : '<button class="btn" data-print>' + icon('print') + 'Print</button>');
     if (r.Status === 'Unpaid') f += '<button class="btn good" data-collect>' + icon('check') + 'Collect payment</button>';
+    var claimed = r.Status === 'Unpaid' && str(r.ClaimMethod);
+    var claimBox = claimed ? '<div style="border:1.5px solid #b6d4f0;background:#eef6fd;border-radius:12px;padding:12px 14px">' +
+      '<b>Customer reported a payment</b><div class="small">' + money(r.ClaimAmount || r.Amount) + ' by <b>' + esc(r.ClaimMethod) + '</b> on ' + fmtDT(r.ClaimAt) +
+      (r.ClaimRef ? ' · reference <b>' + esc(r.ClaimRef) + '</b>' : '') + (r.ClaimNote ? '<br>' + esc(r.ClaimNote) : '') + '</div>' +
+      (a ? '<div class="small muted" style="margin:6px 0 10px">Check that the money arrived in your ' + esc(r.ClaimMethod) + ' account, then confirm.</div>' +
+        '<div class="row-gap"><button class="btn good sm" data-okclaim>' + icon('check') + 'Confirm payment</button><button class="btn danger sm" data-noclaim>Not received</button></div>' : '') + '</div>' : '';
     var extra = r.Status === 'Paid' ? '<div class="small muted">' + (settled(r) ? 'Cash handed over to the office on ' + fmtDT(r.SettledAt) + '.' : 'Not yet handed over to the office.') +
       (r.PaymentNotes ? '<br>Note: ' + esc(r.PaymentNotes) : '') + '</div>' : (r.Status === 'Void' && r.PaymentNotes ? '<div class="small muted">Reason: ' + esc(r.PaymentNotes) + '</div>' : '');
     openModal({
-      title: 'Receipt ' + r.ReceiptID, body: receiptHTML(r) + extra, footer: f,
+      title: 'Receipt ' + r.ReceiptID, body: claimBox + receiptHTML(r) + extra, footer: f,
       mount: function (m) {
         var b = function (s, fn) { var el = $(s, m); if (el) el.onclick = fn; };
         b('[data-print]', function () { printReceipt(r); });
         b('[data-btprint]', function () { smartPrint(r, this); });
         b('[data-collect]', function () { collectDialog(r); });
+        b('[data-okclaim]', function () {
+          act('confirmClaim', { ReceiptID: r.ReceiptID }, 'Payment confirmed').then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID); });
+        });
+        b('[data-noclaim]', function () {
+          inputBox('Payment not received', 'Reason (the customer sees the bill as unpaid again)', 'Not found in our account', 'Mark as not received', true).then(function (why) {
+            if (why === null) return showReceipt(r.ReceiptID);
+            act('rejectClaim', { ReceiptID: r.ReceiptID, reason: why }, 'Marked as not received').then(function (u) { replaceIn(S.receipts, 'ReceiptID', u); render(); showReceipt(u.ReceiptID); });
+          });
+        });
         b('[data-reopen]', function () {
           confirmBox(r.Status === 'Paid' ? 'Undo payment?' : 'Restore receipt?', 'Receipt <b>' + esc(r.ReceiptID) + '</b> will go back to <b>Unpaid</b>' +
             (r.Status === 'Paid' ? ' and ' + money(r.AmountPaid) + ' will be removed from ' + esc(r.CollectedByName) + '’s collections.' : '.'), 'Yes, continue', true)
@@ -442,15 +457,17 @@
       '<select id="r-area">' + opts(Object.keys(areas).sort(), f.rArea || '', 'All areas') + '</select>' +
       (a ? '<select id="r-who">' + opts(Object.keys(collectors).map(function (k) { return { v: k, t: collectors[k] }; }), f.rWho || '', 'Any collector') + '</select>' : '') +
       '</div><div class="toolbar"><div class="chips" id="r-status">' +
-      ['Unpaid', 'Paid', 'Void', 'All'].filter(function (s) { return a || s !== 'Void'; }).map(function (s) {
-        return '<button class="chip' + (f.rStatus === s ? ' on' : '') + '" data-s="' + s + '">' + s + '</button>';
+      ['Unpaid', 'Claimed', 'Paid', 'Void', 'All'].filter(function (s) { return a || (s !== 'Void' && s !== 'Claimed'); }).map(function (s) {
+        var claimedN = S.receipts.filter(function (r) { return r.Status === 'Unpaid' && str(r.ClaimMethod); }).length;
+        return '<button class="chip' + (f.rStatus === s ? ' on' : '') + '" data-s="' + s + '">' + (s === 'Claimed' ? 'Paid online' + (claimedN ? ' (' + claimedN + ')' : '') : s) + '</button>';
       }).join('') + '</div><span class="spacer"></span><span class="small muted" id="r-sum"></span></div>' +
       '<div class="list-card"><div class="list-head"><span>Customer</span><span>Package</span><span>Period</span><span class="right">Amount</span><span>Status</span><span></span></div><div class="list" id="r-list"></div></div>';
     var shown = PAGE, currentRows = [];
     var draw = function () {
       var q = str(f.rQ).toLowerCase();
       var rows = S.receipts.filter(function (r) {
-        if (f.rStatus !== 'All' && r.Status !== f.rStatus) return false;
+        if (f.rStatus === 'Claimed') { if (!(r.Status === 'Unpaid' && str(r.ClaimMethod))) return false; }
+        else if (f.rStatus !== 'All' && r.Status !== f.rStatus) return false;
         if (f.rPeriod && str(r.PeriodStart).slice(0, 7) !== f.rPeriod) return false;
         if (f.rArea && r.Area !== f.rArea) return false;
         if (f.rWho && r.CollectedBy !== f.rWho) return false;
@@ -471,7 +488,7 @@
           '<div class="c-plan"><div>' + esc(r.PlanName) + '</div><div class="meta">' + esc(r.Cycle) + '</div></div>' +
           '<div class="c-per"><div>' + esc(r.PeriodLabel) + '</div><div class="meta">' + esc(r.ReceiptID) + '</div></div>' +
           '<div class="amount">' + money(r.Amount) + '</div>' +
-          '<div class="c-st">' + badge(r.Status) + (r.Status === 'Paid' ? '<div class="meta">' + esc(r.CollectedByName) + '</div>' : '') + '</div>' +
+          '<div class="c-st">' + (r.Status === 'Unpaid' && str(r.ClaimMethod) ? '<span class="badge claimed">Paid online?</span><div class="meta">' + esc(r.ClaimMethod) + '</div>' : badge(r.Status)) + (r.Status === 'Paid' ? '<div class="meta">' + esc(r.CollectedByName) + '</div>' : '') + '</div>' +
           '<div class="acts"><button class="btn sm" data-view="' + esc(r.ReceiptID) + '">' + icon('print') + 'View</button>' +
           (r.Status === 'Unpaid' ? '<button class="btn sm good" data-collect="' + esc(r.ReceiptID) + '">' + icon('check') + 'Collect</button>' : '') + '</div></div>';
       }).join('') + (rows.length > shown ? '<div class="more"><button class="btn sm" data-more>Show more (' + (rows.length - shown) + ' left)</button></div>' : '');
@@ -662,6 +679,8 @@
 
     el.innerHTML =
       '<div class="toolbar"><label class="small muted" for="d-month">Month</label><input type="month" id="d-month" value="' + mk + '">' +
+      (function () { var n = S.receipts.filter(function (r) { return r.Status === 'Unpaid' && str(r.ClaimMethod); }).length;
+        return n ? '<a class="badge claimed" href="#receipts" data-claimed style="text-decoration:none;font-size:13px;padding:6px 12px">' + n + ' online payment' + (n > 1 ? 's' : '') + ' to confirm →</a>' : ''; })() +
       (notGenerated ? '<span class="spacer"></span><span class="badge unpaid">' + esc(CORE.monthLabel(mk)) + ' receipts not generated yet</span><button class="btn sm primary" data-gen>Generate now</button>' : '') + '</div>' +
       '<div class="kpis">' +
       kpi('Active customers', active.length, '+' + newC.length + ' new in ' + CORE.shortMonth(mk)) +
@@ -687,6 +706,7 @@
       '<div class="card"><h3>Latest payments</h3>' + recentPayments(R, 8) + '</div></div>';
 
     $('#d-month').onchange = function (e) { f.dMonth = e.target.value || thisMonth(); render(); };
+    var cl = $('[data-claimed]'); if (cl) cl.onclick = function () { S.f.rStatus = 'Claimed'; };
     var g = $('[data-gen]'); if (g) g.onclick = function () { generateDialog(mk); };
     on(el, 'click', '[data-w]', function (e, t) { S.f.cWho = t.getAttribute('data-w'); location.hash = '#collections'; });
     on(el, 'click', '[data-view]', function (e, b) { showReceipt(b.getAttribute('data-view')); });
@@ -810,6 +830,37 @@
     return b;
   }
 
+  function portalURL() { return location.href.split('#')[0].replace(/\/app\/?(index\.html)?$/, '/account/'); }
+  function randomPw() { var a = 'abcdefghjkmnpqrstuvwxyz23456789', o = ''; for (var i = 0; i < 8; i++) o += a.charAt(Math.floor(Math.random() * a.length)); return o; }
+  function portalDialog(c) {
+    var on = CORE.isTrue(c.PortalEnabled);
+    openModal({
+      title: 'Online account — ' + c.FullName,
+      body: '<div class="small">The customer logs in at <b>' + esc(portalURL()) + '</b> with their customer number <b>' + esc(c.CustomerID) + '</b>' + (c.Phone ? ' or phone <b>' + esc(c.Phone) + '</b>' : '') + ' and this password.</div>' +
+        '<form id="pt-form" style="display:grid;gap:12px"><label class="check"><input type="checkbox" name="Enabled"' + (on || !c.HasPortalPassword ? ' checked' : '') + '> Account turned on (customer can log in)</label>' +
+        '<label class="field">' + (c.HasPortalPassword ? 'New password (leave empty to keep the current one)' : 'Password') +
+        '<div class="row-gap" style="flex-wrap:nowrap"><input name="Password" value="' + (c.HasPortalPassword ? '' : randomPw()) + '" autocomplete="off"><button type="button" class="btn sm" data-gen>New</button></div></label></form>',
+      footer: '<button class="btn" data-close2>Cancel</button><button class="btn primary" data-ok>Save</button>',
+      mount: function (m) {
+        $('[data-close2]', m).onclick = function () { customerDetail(c.CustomerID); };
+        $('[data-gen]', m).onclick = function () { $('[name=Password]', m).value = randomPw(); };
+        $('[data-ok]', m).onclick = function () {
+          var x = formData($('#pt-form', m)), pw = str(x.Password);
+          act('setPortal', { CustomerID: c.CustomerID, Enabled: !!x.Enabled, Password: pw }, 'Online account saved').then(function (u) {
+            replaceIn(S.customers, 'CustomerID', u); render();
+            if (!x.Enabled || !pw) return customerDetail(c.CustomerID);
+            var msg = 'Hello ' + String(c.FullName).split(' ')[0] + ', you can now see your internet bills and pay online.\n' + portalURL() +
+              '\nCustomer number: ' + c.CustomerID + '\nPassword: ' + pw + '\nYou can change the password after you log in.';
+            var ph = waPhone(c.Phone);
+            openModal({ title: 'Send the login to ' + c.FullName, body: '<div class="small" style="white-space:pre-wrap;background:var(--muted-bg);border-radius:10px;padding:10px 12px">' + esc(msg) + '</div>',
+              footer: '<button class="btn" data-close2>Done</button>' + (ph ? '<a class="btn good" target="_blank" rel="noopener" href="https://wa.me/' + ph + '?text=' + encodeURIComponent(msg) + '">' + icon('wa') + 'Send on WhatsApp</a>' : '<span class="small muted">No phone number on file</span>'),
+              mount: function (m2) { $('[data-close2]', m2).onclick = function () { customerDetail(c.CustomerID); }; } });
+          });
+        };
+      }
+    });
+  }
+
   function customerDetail(id) {
     var c = S.customers.filter(function (x) { return x.CustomerID === id; })[0];
     if (!c) return;
@@ -824,6 +875,9 @@
         '<div class="grid2"><dl class="kv">' + kv('Phone', c.Phone) + kv('Area', c.Area) + kv('Address', c.Address) + kv('Package', p ? p.Name + (p.Speed ? ' (' + p.Speed + ')' : '') : '—') +
         kv('Billing', c.Cycle) + kv('Price', money(price) + (num(c.CustomPrice) ? ' (custom)' : '')) + kv('Notes', c.Notes) + '</dl>' +
         '<div><div class="section-title">Configuration</div>' + (cfgKeys.length ? '<dl class="kv">' + cfgKeys.map(function (k) { return kv(k, cfg[k]); }).join('') + '</dl>' : '<div class="muted small">No configuration saved.</div>') + '</div></div>' +
+        '<div class="section-title">Online account</div><div class="row-gap">' +
+        (CORE.isTrue(c.PortalEnabled) ? '<span class="badge paid">On</span><span class="small">Logs in with <b>' + esc(c.CustomerID) + '</b>' + (c.Phone ? ' or <b>' + esc(c.Phone) + '</b>' : '') + '</span>' : '<span class="badge void">Off</span><span class="small muted">The customer can’t log in yet.</span>') +
+        '<span class="spacer"></span><button class="btn sm" data-portal>' + (CORE.isTrue(c.PortalEnabled) ? 'Reset password / turn off' : 'Set up online account') + '</button></div>' +
         '<div class="section-title">Receipts</div>' +
         (rs.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Period</th><th>No.</th><th class="right">Amount</th><th>Status</th><th></th></tr></thead><tbody>' + rs.map(function (r) {
           return '<tr class="click" data-view="' + esc(r.ReceiptID) + '"><td>' + esc(r.PeriodLabel) + '</td><td class="small muted">' + esc(r.ReceiptID) + '</td><td class="right num">' + money(r.Amount) + '</td><td>' + badge(r.Status) + '</td><td class="small muted">' + (r.Status === 'Paid' ? fmtDate(r.PaidAt) + ' · ' + esc(r.CollectedByName) : '') + '</td></tr>';
@@ -832,6 +886,7 @@
       mount: function (m) {
         on(m, 'click', '[data-view]', function (e, t) { showReceipt(t.getAttribute('data-view')); });
         $('[data-edit]', m).onclick = function () { customerForm(c); };
+        $('[data-portal]', m).onclick = function () { portalDialog(c); };
         $('[data-rec]', m).onclick = function () {
           openModal({
             title: 'New receipt — ' + c.FullName,
@@ -1072,7 +1127,7 @@
   VIEWS.settings = function (el) {
     var tab = S.f.sTab || 'general';
     setTitle('Settings');
-    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing'], ['notify', 'Notifications'], ['printer', 'Printer']];
+    var tabs = [['general', 'Company & receipts'], ['packages', 'Packages'], ['setup', 'Subscription setup'], ['users', 'Users'], ['billing', 'Billing'], ['notify', 'Notifications'], ['payments', 'Online payments'], ['printer', 'Printer']];
     el.innerHTML = '<div class="tabs">' + tabs.map(function (t) { return '<button class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="s-body"></div>';
     on(el, 'click', '[data-tab]', function (e, b) { S.f.sTab = b.getAttribute('data-tab'); render(); });
     SETTINGS[tab]($('#s-body'));
@@ -1098,6 +1153,14 @@
   }
 
   var SETTINGS = {
+    payments: function (el) {
+      settingsForm(el, [
+        { k: 'PayWhish', label: 'Whish account (number or name customers send to)', wide: true, help: 'Leave empty to hide Whish' },
+        { k: 'PayNEO', label: 'NEO account', wide: true, help: 'Leave empty to hide NEO' },
+        { k: 'PayMyMonty', label: 'MyMonty account', wide: true, help: 'Leave empty to hide MyMonty' },
+        { k: 'PayOther', label: 'Other way to pay (instructions)', type: 'textarea', wide: true, help: 'e.g. bank transfer details. Leave empty to hide.' }
+      ], 'Customers see these in their online account when they pay a bill. They send the money, tap “I’ve sent the payment”, and the bill appears under Receipts → Paid online for you to confirm.');
+    },
     printer: function (el) { printerPanel(el); },
     notify: function (el) {
       settingsForm(el, [

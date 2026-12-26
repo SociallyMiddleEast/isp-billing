@@ -16,11 +16,11 @@ var CORE = (function () {
     Users: ['Username', 'Password', 'Role', 'FullName', 'Phone', 'Areas', 'Active'],
     Plans: ['PlanID', 'Name', 'Type', 'Speed', 'MonthlyPrice', 'YearlyPrice', 'Description', 'Active'],
     Customers: ['CustomerID', 'FullName', 'Phone', 'Area', 'Address', 'PlanID', 'Cycle', 'CustomPrice',
-      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt'],
+      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt', 'PortalEnabled', 'PortalPassword'],
     Receipts: ['ReceiptID', 'CustomerID', 'CustomerName', 'Phone', 'Area', 'PlanName', 'Cycle', 'PeriodKey',
       'PeriodLabel', 'PeriodStart', 'PeriodEnd', 'Amount', 'Status', 'CreatedAt', 'PaidAt', 'CollectedBy',
       'CollectedByName', 'AmountPaid', 'Method', 'PaymentNotes', 'Settled', 'SettledAt', 'SettledBy',
-      'NotifiedAt', 'NotifiedBy'],
+      'NotifiedAt', 'NotifiedBy', 'ClaimMethod', 'ClaimRef', 'ClaimAmount', 'ClaimAt', 'ClaimNote'],
     Settings: ['Key', 'Value'],
     Log: ['Timestamp', 'User', 'Action', 'Details']
   };
@@ -41,6 +41,10 @@ var CORE = (function () {
     AutoGenerate: 'TRUE',
     AutoPrint: 'TRUE',
     NotifyEnabled: 'TRUE',
+    PayWhish: '',
+    PayNEO: '',
+    PayMyMonty: '',
+    PayOther: '',
     PickupDay: '10',
     CountryCode: '961',
     NotifyTemplate: 'Dear {name}, your internet bill for {period} is {amount} ({package}). Our collector will pass by on {pickup_date}. Thank you, {company}'
@@ -212,10 +216,119 @@ var CORE = (function () {
     if (env.hmac(parts[0] + '.' + parts[1]) !== parts[2] || +parts[1] < env.now().getTime()) {
       throw fail('Session expired. Please sign in again.');
     }
-    var u = findUser(env, decodeURIComponent(parts[0]));
+    var uname = decodeURIComponent(parts[0]);
+    if (uname.indexOf('cust~') === 0) throw fail('Session expired. Please sign in again.');
+    var u = findUser(env, uname);
     if (!u || !activeFlag(u.Active)) throw fail('Session expired. Please sign in again.');
     return publicUser(u);
   }
+
+  /* ---------- customer accounts ---------- */
+  var CUST = 'cust~';
+  function digits(v) { return str(v).replace(/\D/g, '').replace(/^(00)?961/, '').replace(/^0+/, ''); }
+  function findCustomer(env, ident) {
+    var id = lc(ident), d = digits(ident);
+    var all = env.all('Customers');
+    return all.filter(function (c) { return lc(c.CustomerID) === id; })[0] ||
+      (d.length >= 6 ? all.filter(function (c) { return digits(c.Phone) === d; })[0] : null) || null;
+  }
+  function customerLogin(env, p) {
+    var c = findCustomer(env, p.username);
+    if (!c || !isTrue(c.PortalEnabled) || !checkPassword(env, c.PortalPassword, p.password)) {
+      throw fail('Wrong customer ID / phone or password.');
+    }
+    var exp = env.now().getTime() + TOKEN_HOURS * 2 * 3600 * 1000;
+    var name = encodeURIComponent(CUST + str(c.CustomerID));
+    log(env, { Username: CUST + c.CustomerID }, 'customerLogin', '');
+    return { token: name + '.' + exp + '.' + env.hmac(name + '.' + exp), customer: { CustomerID: c.CustomerID, FullName: c.FullName } };
+  }
+  function verifyToken(env, token) {
+    var parts = str(token).split('.');
+    if (parts.length !== 3 || env.hmac(parts[0] + '.' + parts[1]) !== parts[2] || +parts[1] < env.now().getTime()) {
+      throw fail('Session expired. Please sign in again.');
+    }
+    return decodeURIComponent(parts[0]);
+  }
+  function authCustomer(env, token) {
+    var name = verifyToken(env, token);
+    if (name.indexOf(CUST) !== 0) throw fail('Session expired. Please sign in again.');
+    var c = findCustomer(env, name.slice(CUST.length));
+    if (!c || !isTrue(c.PortalEnabled)) throw fail('Session expired. Please sign in again.');
+    return normCustomer(c);
+  }
+  function publicReceipt(r) {
+    var o = {}; ['ReceiptID', 'PlanName', 'Cycle', 'PeriodLabel', 'PeriodStart', 'PeriodEnd', 'Amount', 'Status', 'CreatedAt', 'PaidAt',
+      'AmountPaid', 'Method', 'CollectedByName', 'ClaimMethod', 'ClaimRef', 'ClaimAmount', 'ClaimAt'].forEach(function (k) { o[k] = r[k] === undefined ? '' : r[k]; });
+    return o;
+  }
+  function customerBootstrap(env, p, c) {
+    var s = getSettings(env), plan = findPlan(env.all('Plans'), c.PlanID);
+    var receipts = env.all('Receipts').filter(function (r) { return lc(r.CustomerID) === lc(c.CustomerID) && r.Status !== 'Void'; })
+      .sort(function (a, b) { return str(b.PeriodStart).localeCompare(str(a.PeriodStart)); }).map(publicReceipt);
+    var keys = ['CompanyName', 'CompanyPhone', 'CompanyAddress', 'CurrencySymbol', 'ReceiptFooter', 'PayWhish', 'PayNEO', 'PayMyMonty', 'PayOther'];
+    var settings = {}; keys.forEach(function (k) { settings[k] = s[k]; });
+    return {
+      customer: { CustomerID: c.CustomerID, FullName: c.FullName, Phone: c.Phone, Area: c.Area, Address: c.Address, Status: c.Status,
+        Cycle: c.Cycle, StartDate: c.StartDate, PlanName: plan ? plan.Name : '', Speed: plan ? plan.Speed : '', Price: round2(priceFor(c, plan)) },
+      receipts: receipts, settings: settings, usage: null
+    };
+  }
+  function customerClaim(env, p, c) {
+    var r = env.all('Receipts').filter(function (x) { return str(x.ReceiptID) === str(p.ReceiptID) && lc(x.CustomerID) === lc(c.CustomerID); })[0];
+    if (!r) throw fail('Bill not found.');
+    if (r.Status !== 'Unpaid') throw fail('This bill is already ' + str(r.Status).toLowerCase() + '.');
+    var method = str(p.Method);
+    if (['Whish', 'NEO', 'MyMonty', 'Other'].indexOf(method) < 0) throw fail('Choose how you paid.');
+    var u = env.update('Receipts', r.ReceiptID, { ClaimMethod: method, ClaimRef: str(p.Ref).slice(0, 80), ClaimAmount: round2(num(p.Amount) || num(r.Amount)),
+      ClaimAt: env.now().toISOString(), ClaimNote: str(p.Note).slice(0, 200) });
+    log(env, { Username: CUST + c.CustomerID }, 'claimPayment', r.ReceiptID + ' ' + method + ' ' + str(p.Ref));
+    return publicReceipt(u);
+  }
+  function customerPassword(env, p, c) {
+    var raw = findCustomer(env, c.CustomerID);
+    if (!checkPassword(env, raw.PortalPassword, p.oldPassword)) throw fail('Current password is wrong.');
+    if (str(p.newPassword).length < 6) throw fail('New password must be at least 6 characters.');
+    env.update('Customers', raw.CustomerID, { PortalPassword: hashPassword(env, str(p.newPassword)) });
+    return { ok: true };
+  }
+  var CUSTOMER_ACTIONS = {
+    me: { fn: customerBootstrap },
+    claim: { fn: customerClaim, write: true },
+    myPassword: { fn: customerPassword, write: true }
+  };
+
+  /* Staff: confirm or reject a payment the customer reported from the portal. */
+  function confirmClaim(env, p, user) {
+    var r = getReceipt(env, p.ReceiptID);
+    if (!str(r.ClaimMethod)) throw fail('No payment was reported on this bill.');
+    if (r.Status !== 'Unpaid') throw fail('Already ' + str(r.Status).toLowerCase() + '.');
+    var u = env.update('Receipts', r.ReceiptID, {
+      Status: 'Paid', PaidAt: env.now().toISOString(), CollectedBy: user.Username, CollectedByName: user.FullName,
+      AmountPaid: round2(num(r.ClaimAmount) || num(r.Amount)), Method: r.ClaimMethod + ' (online)',
+      PaymentNotes: ('Ref ' + str(r.ClaimRef) + ' ' + str(r.ClaimNote)).trim(), Settled: 'TRUE', SettledAt: env.now().toISOString(), SettledBy: user.Username
+    });
+    log(env, user, 'confirmClaim', r.ReceiptID);
+    return u;
+  }
+  function rejectClaim(env, p, user) {
+    var r = getReceipt(env, p.ReceiptID);
+    var u = env.update('Receipts', r.ReceiptID, { ClaimMethod: '', ClaimRef: '', ClaimAmount: '', ClaimAt: '', ClaimNote: str(p.reason) ? 'Rejected: ' + str(p.reason) : '' });
+    log(env, user, 'rejectClaim', r.ReceiptID + ' ' + str(p.reason));
+    return u;
+  }
+  function setPortal(env, p, user) {
+    var c = findCustomer(env, p.CustomerID);
+    if (!c) throw fail('Customer not found.');
+    var patch = { PortalEnabled: p.Enabled ? 'TRUE' : 'FALSE' };
+    if (str(p.Password)) {
+      if (str(p.Password).length < 6) throw fail('Portal password must be at least 6 characters.');
+      patch.PortalPassword = hashPassword(env, str(p.Password));
+    } else if (p.Enabled && !str(c.PortalPassword)) throw fail('Set a password to turn on the customer’s account.');
+    var u = env.update('Customers', c.CustomerID, patch);
+    log(env, user, 'setPortal', c.CustomerID + (p.Enabled ? ' on' : ' off'));
+    return stripCustomer(normCustomer(u));
+  }
+  function stripCustomer(c) { var o = {}, k; for (k in c) if (k !== 'PortalPassword') o[k] = c[k]; o.HasPortalPassword = !!str(c.PortalPassword); return o; }
 
   /* ---------- actions ---------- */
   function bootstrap(env, p, user) {
@@ -228,7 +341,7 @@ var CORE = (function () {
     });
     var out = { user: user, settings: getSettings(env), plans: env.all('Plans'), receipts: receipts };
     if (isAdmin) {
-      out.customers = env.all('Customers').map(normCustomer);
+      out.customers = env.all('Customers').map(function (c) { return stripCustomer(normCustomer(c)); });
       out.users = env.all('Users').map(publicUser);
     } else {
       out.users = env.all('Users').filter(function (u) { return normRole(u.Role) === 'admin'; })
@@ -314,7 +427,7 @@ var CORE = (function () {
       env.insertMany('Receipts', [receipt]);
     }
     log(env, user, isNew ? 'addCustomer' : 'editCustomer', c.CustomerID + ' ' + c.FullName);
-    return { customer: c, receipt: receipt };
+    return { customer: stripCustomer(c), receipt: receipt };
   }
 
   function deleteCustomer(env, p, user) {
@@ -514,7 +627,10 @@ var CORE = (function () {
     voidReceipt: { fn: voidReceipt, write: true, admin: true },
     editReceiptAmount: { fn: editReceiptAmount, write: true, admin: true },
     settle: { fn: settle, write: true, admin: true },
-    saveUser: { fn: saveUser, write: true, admin: true }
+    saveUser: { fn: saveUser, write: true, admin: true },
+    confirmClaim: { fn: confirmClaim, write: true, admin: true },
+    rejectClaim: { fn: rejectClaim, write: true, admin: true },
+    setPortal: { fn: setPortal, write: true, admin: true }
   };
 
   /** Single entry point: {action, payload, token} -> {ok, data} | {ok:false, error} */
@@ -524,6 +640,11 @@ var CORE = (function () {
       var p = req.payload || {};
       if (req.action === 'ping') return { ok: true, data: { pong: true } };
       if (req.action === 'login') return { ok: true, data: env.withLock(function () { return login(env, p); }) };
+      if (req.action === 'customerLogin') return { ok: true, data: env.withLock(function () { return customerLogin(env, p); }) };
+      if (CUSTOMER_ACTIONS[req.action]) {
+        var cust = authCustomer(env, req.token), ch = CUSTOMER_ACTIONS[req.action];
+        return { ok: true, data: ch.write ? env.withLock(function () { return ch.fn(env, p, cust); }) : ch.fn(env, p, cust) };
+      }
       var user = auth(env, req.token);
       var h = ACTIONS[req.action];
       if (!h) throw fail('Unknown action: ' + req.action);
@@ -551,6 +672,7 @@ var CORE = (function () {
   }
 
   return {
+    VERSION: '2026-12-26',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
