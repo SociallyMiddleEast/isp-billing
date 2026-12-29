@@ -903,7 +903,7 @@
     if (!lines.length) {
       el.innerHTML = '<div class="card"><h3>Connect your reseller panel</h3><p class="small">This page shows every line from the reseller panel (pi.mobi.net.lb): online status, expiry and today’s usage, linked to your customers. ' +
         'It only reads from the panel. It never renews, cuts or changes a line.</p><ol class="small"><li>In Apps Script, open <b>Project Settings → Script properties</b> and add <b>RADIUS_USER</b> and <b>RADIUS_PASS</b> (your reseller login).</li>' +
-        '<li>Run <b>testRadius</b> once and allow access.</li><li>Run <b>installRadiusTrigger</b> to sync every 2 hours.</li><li>Press <b>Sync now</b> above.</li></ol></div>';
+        '<li>Run <b>testRadius</b> once and allow access.</li><li>Run <b>installRadiusTrigger</b> to sync every 30 minutes.</li><li>Press <b>Sync now</b> above.</li></ol></div>';
     } else {
       el.innerHTML = '<div class="kpis">' + k('Lines', lines.length, synced ? 'synced ' + fmtDT(synced) : '') +
         k('Online now', lines.filter(function (l) { return l.Status === 'Online'; }).length, '') +

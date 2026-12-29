@@ -101,7 +101,7 @@ function testRadius() {
   Logger.log('Reseller panel OK: ' + lines.length + ' lines. First: ' + (lines[0] ? lines[0].username + ' / ' + lines[0].servicename : '-'));
 }
 
-/** Copies lines, status, expiry and today's usage into the sheet (runs on a schedule after installRadiusTrigger). */
+/** Copies lines, status, expiry and today's usage into the sheet (every 30 minutes after installRadiusTrigger). */
 function radiusJob() {
   loadCore_();
   if (!CORE.radiusSync) return;
@@ -110,13 +110,13 @@ function radiusJob() {
   Logger.log(res.lines + ' lines synced, ' + res.newLinks + ' newly linked.');
 }
 
-/** Run once: syncs every 2 hours. */
+/** Run once: syncs every 30 minutes. */
 function installRadiusTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'radiusJob') ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger('radiusJob').timeBased().everyHours(2).create();
-  Logger.log('Reseller sync scheduled every 2 hours.');
+  ScriptApp.newTrigger('radiusJob').timeBased().everyMinutes(30).create();
+  Logger.log('Reseller sync scheduled every 30 minutes.');
 }
 
 function radiusConf_() {
