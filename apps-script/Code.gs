@@ -36,8 +36,11 @@ function loadCore_() {
       if (src.length < 95000) cache.put('core_src', src, 600);
     }
     if (src.indexOf('var CORE = (function') < 0) return;
+    var bundled = CORE, bundledVersion = String(CORE.VERSION || '');
     var fresh = (0, eval)(src + '\n;CORE');
-    if (fresh && typeof fresh.handle === 'function' && fresh.SCHEMA) CORE = fresh;
+    // use GitHub's copy only when it is at least as new as the one pasted into this project
+    if (fresh && typeof fresh.handle === 'function' && fresh.SCHEMA && String(fresh.VERSION || '') >= bundledVersion) CORE = fresh;
+    else CORE = bundled;
   } catch (err) { /* keep the bundled Core.gs */ }
 }
 
