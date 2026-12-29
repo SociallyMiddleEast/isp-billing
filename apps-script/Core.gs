@@ -16,15 +16,18 @@ var CORE = (function () {
     Users: ['Username', 'Password', 'Role', 'FullName', 'Phone', 'Areas', 'Active'],
     Plans: ['PlanID', 'Name', 'Type', 'Speed', 'MonthlyPrice', 'YearlyPrice', 'Description', 'Active', 'MonthlyCost'],
     Customers: ['CustomerID', 'FullName', 'Phone', 'Area', 'Address', 'PlanID', 'Cycle', 'CustomPrice',
-      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt', 'PortalEnabled', 'PortalPassword', 'Free'],
+      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt', 'PortalEnabled', 'PortalPassword', 'Free', 'RadiusUser'],
     Receipts: ['ReceiptID', 'CustomerID', 'CustomerName', 'Phone', 'Area', 'PlanName', 'Cycle', 'PeriodKey',
       'PeriodLabel', 'PeriodStart', 'PeriodEnd', 'Amount', 'Status', 'CreatedAt', 'PaidAt', 'CollectedBy',
       'CollectedByName', 'AmountPaid', 'Method', 'PaymentNotes', 'Settled', 'SettledAt', 'SettledBy',
       'NotifiedAt', 'NotifiedBy', 'ClaimMethod', 'ClaimRef', 'ClaimAmount', 'ClaimAt', 'ClaimNote'],
     Settings: ['Key', 'Value'],
+    Lines: ['Username', 'Name', 'Phone', 'Address', 'Service', 'Status', 'Expired', 'Expires', 'TodayGB', 'Used', 'LimitGB',
+      'LastActivity', 'Uptime', 'Reseller', 'UpdatedAt'],
+    Usage: ['Key', 'Date', 'Username', 'GB'],
     Log: ['Timestamp', 'User', 'Action', 'Details']
   };
-  var KEYS = { Users: 'Username', Plans: 'PlanID', Customers: 'CustomerID', Receipts: 'ReceiptID', Settings: 'Key' };
+  var KEYS = { Users: 'Username', Plans: 'PlanID', Customers: 'CustomerID', Receipts: 'ReceiptID', Settings: 'Key', Lines: 'Username', Usage: 'Key' };
   var NUMERIC = ['MonthlyPrice', 'YearlyPrice', 'CustomPrice', 'Amount', 'AmountPaid', 'MonthlyCost'];
 
   var DEFAULT_SETTINGS = {
@@ -270,7 +273,7 @@ var CORE = (function () {
     return {
       customer: { CustomerID: c.CustomerID, FullName: c.FullName, Phone: c.Phone, Area: c.Area, Address: c.Address, Status: c.Status,
         Cycle: c.Cycle, StartDate: c.StartDate, PlanName: plan ? plan.Name : '', Speed: plan ? plan.Speed : '', Price: round2(priceFor(c, plan)) },
-      receipts: receipts, settings: settings, usage: null
+      receipts: receipts, settings: settings, usage: lineFor(env, findCustomer(env, c.CustomerID) || c)
     };
   }
   function customerClaim(env, p, c) {
@@ -343,6 +346,7 @@ var CORE = (function () {
     if (isAdmin) {
       out.customers = env.all('Customers').map(function (c) { return stripCustomer(normCustomer(c)); });
       out.users = env.all('Users').map(publicUser);
+      out.lines = env.all('Lines');
     } else {
       out.users = env.all('Users').filter(function (u) { return normRole(u.Role) === 'admin'; })
         .map(function (u) { return { Username: str(u.Username), FullName: str(u.FullName) }; });
@@ -412,6 +416,7 @@ var CORE = (function () {
       Config: typeof x.Config === 'object' ? JSON.stringify(x.Config || {}) : str(x.Config),
       Notes: str(x.Notes), Free: free ? 'TRUE' : ''
     };
+    if (x.RadiusUser !== undefined) c.RadiusUser = str(x.RadiusUser);
     var rows = env.all('Customers'), receipt = null, isNew = true;
     if (str(x.CustomerID) && rows.some(function (r) { return str(r.CustomerID) === str(x.CustomerID); })) {
       c = env.update('Customers', str(x.CustomerID), c);
@@ -614,6 +619,118 @@ var CORE = (function () {
     return { ok: true };
   }
 
+  /* ---------- reseller panel (PROradius): lines, status, usage — read-only ---------- */
+  function gb(v) {                                   // "0.73 GB" / "512 MB" / "1.2GB" -> GB number
+    var m = str(v).match(/([\d.]+)\s*(tb|gb|mb|kb)?/i); if (!m) return 0;
+    var n = parseFloat(m[1]) || 0, u = lc(m[2] || 'gb');
+    return round2(u === 'tb' ? n * 1024 : u === 'mb' ? n / 1024 : u === 'kb' ? n / 1048576 : n);
+  }
+  function lineStatus(r) {
+    if (num(r.line_cancelled)) return 'Cancelled';
+    if (num(r.expired) || r.status === 'orange') return 'Expired';
+    if (num(r.punished) || r.status === 'blue') return 'Limited';
+    if (num(r.system_blocked) || r.status === 'gray' || r.status === 'grey') return 'Inactive';
+    if (r.status === 'green') return 'Online';
+    return 'Offline';
+  }
+  function cleanPhone(v) { var d = str(v); return /^(none|null|n\/a|-)$/i.test(d) ? '' : d; }
+  function nameKey(v) { return lc(v).normalize ? lc(v).normalize('NFKD').replace(/[^a-z0-9\u0600-\u06ff]/g, '') : lc(v).replace(/[^a-z0-9]/g, ''); }
+  function todayKey(env) {
+    var d = env.now();
+    if (env.tz && typeof Utilities !== 'undefined') return Utilities.formatDate(d, env.tz, 'yyyy-MM-dd');
+    var b = new Date(d.getTime() + 2 * 3600000); return b.toISOString().slice(0, 10);  // Beirut, for tests
+  }
+  /** Pairs lines with customers: keeps existing links, adds new ones only when exactly one match by phone, else by name. */
+  function autoLink(env, lines, customers) {
+    var taken = {}, made = [];
+    customers.forEach(function (c) { if (str(c.RadiusUser)) taken[lc(c.RadiusUser)] = true; });
+    var byPhone = {}, byName = {};
+    lines.forEach(function (l) {
+      if (taken[lc(l.Username)]) return;
+      var d = digits(l.Phone); if (d.length >= 7) (byPhone[d] = byPhone[d] || []).push(l);
+      var n = nameKey(l.Name); if (n.length >= 4) (byName[n] = byName[n] || []).push(l);
+    });
+    var custByPhone = {}, custByName = {};
+    customers.forEach(function (c) {
+      if (str(c.RadiusUser)) return;
+      var d = digits(c.Phone); if (d.length >= 7) custByPhone[d] = (custByPhone[d] || 0) + 1;
+      var n = nameKey(c.FullName); if (n.length >= 4) custByName[n] = (custByName[n] || 0) + 1;
+    });
+    customers.forEach(function (c) {
+      if (str(c.RadiusUser)) return;
+      var d = digits(c.Phone), n = nameKey(c.FullName), hit = null;
+      if (d.length >= 7 && custByPhone[d] === 1 && byPhone[d] && byPhone[d].length === 1) hit = byPhone[d][0];
+      else if (n.length >= 4 && custByName[n] === 1 && byName[n] && byName[n].length === 1) hit = byName[n][0];
+      if (hit && !taken[lc(hit.Username)]) {
+        taken[lc(hit.Username)] = true;
+        env.update('Customers', c.CustomerID, { RadiusUser: hit.Username });
+        made.push({ CustomerID: c.CustomerID, Username: hit.Username });
+      }
+    });
+    return made;
+  }
+  function radiusSync(env, user) {
+    if (typeof env.radiusUsers !== 'function') throw fail('This needs the latest Code.gs in Apps Script (reseller panel support).');
+    var raw = env.radiusUsers(), stamp = env.now().toISOString(), day = todayKey(env);
+    var lines = raw.filter(function (r) { return str(r.username); }).map(function (r) {
+      var used = str(r.used_traff), lim = used.indexOf('/') >= 0 ? gb(used.split('/')[1]) : '';
+      return { Username: str(r.username), Name: str(r.shortname), Phone: cleanPhone(r.phone), Address: str(r.address),
+        Service: str(r.servicename), Status: lineStatus(r), Expired: num(r.expired) ? 'TRUE' : '', Expires: str(r.expire_datetime),
+        TodayGB: gb(r.dailyquota), Used: used, LimitGB: lim, LastActivity: str(r.last_act), Uptime: str(r.uptime),
+        Reseller: str(r.resellername), UpdatedAt: stamp };
+    });
+    env.replaceAll('Lines', lines);
+    // daily usage history: one row per line per day (latest reading of the day wins), kept ~120 days
+    var cutoff = addDays(day, -120), keep = {}, order = [];
+    env.all('Usage').forEach(function (u) { if (str(u.Date) >= cutoff) { keep[str(u.Key)] = u; order.push(str(u.Key)); } });
+    lines.forEach(function (l) {
+      var k = day + '|' + l.Username;
+      if (!keep[k]) order.push(k);
+      keep[k] = { Key: k, Date: day, Username: l.Username, GB: l.TodayGB };
+    });
+    env.replaceAll('Usage', order.map(function (k) { return keep[k]; }));
+    var made = autoLink(env, lines, env.all('Customers'));
+    var settingsRow = env.all('Settings').some(function (r) { return str(r.Key) === 'RadiusSyncedAt'; });
+    if (settingsRow) env.update('Settings', 'RadiusSyncedAt', { Value: stamp }); else env.insertMany('Settings', [{ Key: 'RadiusSyncedAt', Value: stamp }]);
+    log(env, user, 'radiusSync', lines.length + ' lines, ' + made.length + ' newly linked');
+    return { lines: lines.length, newLinks: made.length, linked: made, syncedAt: stamp };
+  }
+  function addDays(dayKey, n) { var d = new Date(dayKey + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function radiusLines(env) {
+    var s = getSettings(env);
+    return { lines: env.all('Lines'), syncedAt: str(s.RadiusSyncedAt) };
+  }
+  function radiusLink(env, p, user) {
+    var c = findCustomer(env, p.CustomerID); if (!c) throw fail('Customer not found.');
+    var u = str(p.Username);
+    if (u) {
+      var other = env.all('Customers').filter(function (x) { return lc(x.RadiusUser) === lc(u) && x.CustomerID !== c.CustomerID; })[0];
+      if (other) throw fail('Line ' + u + ' is already linked to ' + other.FullName + ' (' + other.CustomerID + ').');
+    }
+    var res = env.update('Customers', c.CustomerID, { RadiusUser: u });
+    log(env, user, 'radiusLink', c.CustomerID + ' -> ' + (u || 'none'));
+    return stripCustomer(normCustomer(res));
+  }
+  function radiusAdd(env, p, user) {
+    var l = env.all('Lines').filter(function (x) { return lc(x.Username) === lc(p.Username); })[0];
+    if (!l) throw fail('Line not found. Sync again.');
+    if (env.all('Customers').some(function (x) { return lc(x.RadiusUser) === lc(l.Username); })) throw fail('This line is already linked to a customer.');
+    var plan = findPlan(env.all('Plans'), l.Service);
+    if (!plan) throw fail('No package named "' + l.Service + '" in the app. Add it in Settings → Packages first.');
+    return saveCustomer(env, { customer: { FullName: l.Name || l.Username, Phone: l.Phone, Area: l.Address, Address: '', PlanID: plan.PlanID,
+      Cycle: 'Monthly', Status: 'Active', StartDate: todayKey(env), RadiusUser: l.Username } }, user);
+  }
+  function lineFor(env, c) {
+    var u = lc(c.RadiusUser); if (!u) return null;
+    var l = env.all('Lines').filter(function (x) { return lc(x.Username) === u; })[0];
+    if (!l) return null;
+    var hist = env.all('Usage').filter(function (x) { return lc(x.Username) === u; })
+      .map(function (x) { return { Date: str(x.Date), GB: num(x.GB) }; })
+      .sort(function (a, b) { return a.Date.localeCompare(b.Date); }).slice(-30);
+    return { Service: l.Service, Status: l.Status, Expires: l.Expires, TodayGB: num(l.TodayGB), Used: l.Used, LimitGB: num(l.LimitGB),
+      LastActivity: l.LastActivity, Uptime: l.Uptime, UpdatedAt: l.UpdatedAt, history: hist };
+  }
+
   var ACTIONS = {
     bootstrap: { fn: bootstrap },
     collect: { fn: collect, write: true },
@@ -633,7 +750,12 @@ var CORE = (function () {
     saveUser: { fn: saveUser, write: true, admin: true },
     confirmClaim: { fn: confirmClaim, write: true, admin: true },
     rejectClaim: { fn: rejectClaim, write: true, admin: true },
-    setPortal: { fn: setPortal, write: true, admin: true }
+    setPortal: { fn: setPortal, write: true, admin: true },
+    radiusSync: { fn: function (env, p, u) { return radiusSync(env, u); }, write: true, admin: true },
+    radiusLines: { fn: radiusLines, admin: true },
+    radiusLink: { fn: radiusLink, write: true, admin: true },
+    radiusAdd: { fn: radiusAdd, write: true, admin: true },
+    lineInfo: { fn: function (env, p) { var c = findCustomer(env, p.CustomerID); if (!c) throw fail('Customer not found.'); return lineFor(env, c); }, admin: true }
   };
 
   /** Single entry point: {action, payload, token} -> {ok, data} | {ok:false, error} */
@@ -675,9 +797,9 @@ var CORE = (function () {
   }
 
   return {
-    VERSION: '2026-12-29',
+    VERSION: '2026-12-29b',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
-    handle: handle, ensureDefaults: ensureDefaults, generateReceipts: generateReceipts, getSettings: getSettings,
+    handle: handle, ensureDefaults: ensureDefaults, radiusSync: radiusSync, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
     addMonths: addMonths, normCustomer: normCustomer, num: num, str: str, isTrue: isTrue, isFalse: function (v) { return /^(false|no|n|0|off)$/i.test(str(v)); }, list: list, round2: round2, MONTHS: MONTHS
   };

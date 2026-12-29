@@ -90,6 +90,93 @@ function installMonthlyTrigger() {
   Logger.log('Monthly trigger installed.');
 }
 
+/* ---------------- Reseller panel (PROradius) — read-only ----------------
+   Your reseller login is kept in Script Properties, never in the sheet or the website:
+   Project Settings (gear icon) → Script properties → add RADIUS_USER and RADIUS_PASS
+   (and RADIUS_URL if it isn't https://pi.mobi.net.lb). */
+
+/** Run from the editor to test the reseller login. It changes nothing on the reseller panel. */
+function testRadius() {
+  var lines = radiusUsers_();
+  Logger.log('Reseller panel OK: ' + lines.length + ' lines. First: ' + (lines[0] ? lines[0].username + ' / ' + lines[0].servicename : '-'));
+}
+
+/** Copies lines, status, expiry and today's usage into the sheet (runs on a schedule after installRadiusTrigger). */
+function radiusJob() {
+  loadCore_();
+  if (!CORE.radiusSync) return;
+  var env = SheetEnv_();
+  var res = env.withLock(function () { return CORE.radiusSync(env, { Username: 'system', FullName: 'Automatic' }); });
+  Logger.log(res.lines + ' lines synced, ' + res.newLinks + ' newly linked.');
+}
+
+/** Run once: syncs every 2 hours. */
+function installRadiusTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'radiusJob') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('radiusJob').timeBased().everyHours(2).create();
+  Logger.log('Reseller sync scheduled every 2 hours.');
+}
+
+function radiusConf_() {
+  var pr = PropertiesService.getScriptProperties();
+  var c = { url: String(pr.getProperty('RADIUS_URL') || 'https://pi.mobi.net.lb').replace(/\/+$/, ''),
+    user: pr.getProperty('RADIUS_USER'), pass: pr.getProperty('RADIUS_PASS') };
+  if (!c.user || !c.pass) throw new Error('Reseller login not set. In Apps Script open Project Settings → Script properties and add RADIUS_USER and RADIUS_PASS.');
+  return c;
+}
+
+function findJwt_(o, depth) {
+  if (depth > 4 || o === null || o === undefined) return '';
+  if (typeof o === 'string') return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(o) && o.length > 40 ? o : '';
+  if (typeof o !== 'object') return '';
+  var prefer = ['access', 'access_token', 'token'], k, t;
+  for (var i = 0; i < prefer.length; i++) if (o[prefer[i]] !== undefined && (t = findJwt_(o[prefer[i]], depth + 1))) return t;
+  for (k in o) if ((t = findJwt_(o[k], depth + 1))) return t;
+  return '';
+}
+
+function radiusToken_(c, fresh) {
+  var cache = CacheService.getScriptCache();
+  if (!fresh) { var t = cache.get('radius_token'); if (t) return t; }
+  var res = UrlFetchApp.fetch(c.url + '/api/token/', { method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ username: c.user, password: c.pass }), muteHttpExceptions: true, followRedirects: true });
+  var code = res.getResponseCode(), body = res.getContentText(), j = null;
+  try { j = JSON.parse(body); } catch (e) {}
+  var tok = j ? findJwt_(j, 0) : '';
+  if (!tok) throw new Error('Reseller login failed (HTTP ' + code + '): ' + String(j && (j.detail || j.message) || body).slice(0, 160));
+  cache.put('radius_token', tok, 2400);
+  return tok;
+}
+
+function radiusGet_(c, path) {
+  var tok = radiusToken_(c, false), schemes = ['Bearer ', 'JWT '], last;
+  for (var attempt = 0; attempt < 3; attempt++) {
+    var scheme = schemes[attempt === 2 ? 1 : 0];
+    var res = UrlFetchApp.fetch(c.url + path, { headers: { Authorization: scheme + tok, Accept: 'application/json' }, muteHttpExceptions: true });
+    last = res;
+    if (res.getResponseCode() === 401) { tok = radiusToken_(c, true); continue; }
+    break;
+  }
+  if (last.getResponseCode() !== 200) throw new Error('Reseller panel answered HTTP ' + last.getResponseCode() + ' for ' + path.split('?')[0]);
+  return JSON.parse(last.getContentText());
+}
+
+/** All of your lines on the reseller panel (read-only). */
+function radiusUsers_() {
+  var c = radiusConf_(), out = [], page = 1, total = Infinity, size = 200;
+  while (out.length < total && page <= 30) {
+    var j = radiusGet_(c, '/api/users?pageIndex=' + page + '&pageSize=' + size + '&sortField=username&sortOrder=asc&usersFilter=my&status=0');
+    var b = j.body || j, rows = b.data || [];
+    total = Number(b.itemscount) || rows.length;
+    out = out.concat(rows);
+    if (!rows.length) break;
+    page++;
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 
 function SheetEnv_() {
@@ -225,6 +312,24 @@ function SheetEnv_() {
       return hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8));
     },
     now: function () { return new Date(); },
+    tz: tz,
+    radiusUsers: function () { return radiusUsers_(); },
+    replaceAll: function (table, objs) {
+      var t = open(table), sh = t.sh, schema = CORE.SCHEMA[table];
+      var last = sh.getLastRow();
+      if (last > 1) sh.getRange(2, 1, last - 1, t.hdr.length).clearContent();
+      if (objs.length) {
+        var data = objs.map(function (o) {
+          var row = t.hdr.map(function () { return ''; });
+          schema.forEach(function (name) { if (o[name] !== undefined) row[t.map[name]] = out(o[name]); });
+          return row;
+        });
+        var need = 1 + data.length - sh.getMaxRows();
+        if (need > 0) sh.insertRowsAfter(sh.getMaxRows(), need + 50);
+        sh.getRange(2, 1, data.length, t.hdr.length).setValues(data);
+      }
+      delete cache[table];
+    },
     withLock: function (fn) {
       var lock = LockService.getScriptLock();
       lock.waitLock(25000);

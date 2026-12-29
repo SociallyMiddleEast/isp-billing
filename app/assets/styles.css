@@ -243,3 +243,14 @@ code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; font-s
 .table th.right { text-align: right; }
 
 .badge.claimed { background: #e6f1fb; color: #1662a3; }
+
+/* internet lines */
+.badge.line-online { background: var(--good-bg); color: var(--good); }
+.badge.line-offline, .badge.line-inactive, .badge.line-cancelled { background: var(--muted-bg); color: var(--ink-3); }
+.badge.line-expired { background: var(--bad-bg); color: var(--bad); }
+.badge.line-limited { background: var(--warn-bg); color: var(--warn); }
+.ubars { display: flex; align-items: flex-end; gap: 2px; height: 64px; }
+.ubars .ub { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 3px; }
+.ubars .ub i { display: block; width: 100%; background: var(--series-1, #2a6fdb); border-radius: 3px 3px 0 0; }
+.ubars .ub:hover i { opacity: .75; }
+.ubars-ax { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-3); margin-top: 3px; }

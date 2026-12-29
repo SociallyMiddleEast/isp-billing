@@ -129,7 +129,7 @@
   function loadAll() {
     return api('bootstrap').then(function (d) {
       S.user = d.user; S.settings = Object.assign({}, CORE.DEFAULT_SETTINGS, d.settings || {}); S.plans = d.plans || []; S.receipts = d.receipts || [];
-      S.customers = d.customers || []; S.users = d.users || [];
+      S.customers = d.customers || []; S.users = d.users || []; S.lines = d.lines || [];
       store.set('isp-user', JSON.stringify(S.user));
       document.title = (S.settings.CompanyName || 'ISP') + ' — Billing';
     });
@@ -178,6 +178,7 @@
       { id: 'receipts', label: 'Receipts', icon: 'receipt' },
       { id: 'customers', label: 'Customers', icon: 'users' },
       { id: 'collections', label: 'Collections', icon: 'wallet' },
+      { id: 'lines', label: 'Lines', icon: 'wifi' },
       { id: 'settings', label: 'Settings', icon: 'gear' }
     ],
     worker: [
@@ -834,6 +835,135 @@
   }
 
   /* ================= customers ================= */
+  /* ================= internet lines (reseller panel) ================= */
+  function usageBars(hist) {
+    var max = Math.max.apply(null, hist.map(function (h) { return num(h.GB); }).concat([0.01]));
+    return '<div class="small muted" style="margin:6px 0 4px">Daily usage, last ' + hist.length + ' day' + (hist.length > 1 ? 's' : '') + '</div><div class="ubars">' + hist.map(function (h) {
+      return '<div class="ub" title="' + esc(h.Date + ': ' + gbText(h.GB)) + '"><i style="height:' + Math.max(3, num(h.GB) / max * 100) + '%"></i></div>';
+    }).join('') + '</div><div class="ubars-ax"><span>' + esc(fmtDate(hist[0].Date)) + '</span><span>' + esc(fmtDate(hist[hist.length - 1].Date)) + '</span></div>';
+  }
+  function lineOf(c) { var u = str(c && c.RadiusUser).toLowerCase(); return u ? (S.lines || []).filter(function (l) { return str(l.Username).toLowerCase() === u; })[0] || null : null; }
+  function custOfLine(l) { var u = str(l.Username).toLowerCase(); return S.customers.filter(function (c) { return str(c.RadiusUser).toLowerCase() === u; })[0] || null; }
+  function daysLeft(exp) {
+    var m = str(exp).match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/); if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+    return Math.ceil((d - new Date()) / 86400000);
+  }
+  function expiryText(exp) {
+    var n = daysLeft(exp); if (n === null) return '—';
+    return n < 0 ? '<span style="color:var(--bad)">Expired ' + (-n) + 'd ago</span>' : n === 0 ? '<span style="color:var(--warn)">Today</span>' : n + 'd left';
+  }
+  function lineBadge(st) { return '<span class="badge line-' + esc(str(st).toLowerCase()) + '">' + esc(st || '—') + '</span>'; }
+  function gbText(v) { var n = num(v); return n >= 1 ? n.toFixed(2) + ' GB' : Math.round(n * 1024) + ' MB'; }
+
+  function linkDialog(opt) {     // opt: {line} to pick a customer, or {customer} to pick a line
+    var forLine = !!opt.line;
+    var pool = forLine ? S.customers.filter(function (c) { return !str(c.RadiusUser); })
+      : (S.lines || []).filter(function (l) { return !custOfLine(l); });
+    openModal({
+      title: forLine ? 'Link line ' + opt.line.Username : 'Link a line to ' + opt.customer.FullName,
+      body: '<div class="small muted" style="margin-bottom:8px">' + (forLine ? 'On the reseller panel: <b>' + esc(opt.line.Name) + '</b>' + (opt.line.Phone ? ' · ' + esc(opt.line.Phone) : '') + (opt.line.Address ? ' · ' + esc(opt.line.Address) : '') + '. Pick the customer it belongs to.' : 'Pick the reseller line for this customer.') + '</div>' +
+        '<input type="search" id="lk-q" placeholder="Search name or phone" style="width:100%">' +
+        '<div class="table-wrap" style="max-height:50vh;margin-top:8px"><table class="table"><tbody id="lk-body"></tbody></table></div>',
+      footer: '<button class="btn" data-close2>Cancel</button>',
+      mount: function (m) {
+        var q0 = forLine ? opt.line.Name : opt.customer.FullName;
+        var draw = function () {
+          var q = str($('#lk-q', m).value).toLowerCase();
+          var rows = pool.filter(function (x) {
+            var t = (forLine ? x.FullName + ' ' + x.Phone + ' ' + x.Area + ' ' + x.CustomerID : x.Name + ' ' + x.Username + ' ' + x.Phone + ' ' + x.Address).toLowerCase();
+            return !q || q.split(/\s+/).every(function (w) { return t.indexOf(w) >= 0; });
+          }).slice(0, 60);
+          $('#lk-body', m).innerHTML = rows.length ? rows.map(function (x) {
+            return forLine ? '<tr class="click" data-pick="' + esc(x.CustomerID) + '"><td><b>' + esc(x.FullName) + '</b><div class="small muted">' + esc([x.CustomerID, x.Phone, x.Area].filter(Boolean).join(' · ')) + '</div></td></tr>'
+              : '<tr class="click" data-pick="' + esc(x.Username) + '"><td><b>' + esc(x.Name || x.Username) + '</b><div class="small muted">' + esc([x.Username, x.Service, x.Phone, x.Address].filter(Boolean).join(' · ')) + '</div></td><td>' + lineBadge(x.Status) + '</td></tr>';
+          }).join('') : '<tr><td class="empty">No match. Try fewer letters.</td></tr>';
+        };
+        $('#lk-q', m).value = q0.split(/\s+/)[0] || ''; draw();
+        $('#lk-q', m).oninput = draw;
+        $('[data-close2]', m).onclick = closeModal;
+        on(m, 'click', '[data-pick]', function (e, t) {
+          var v = t.getAttribute('data-pick');
+          var cid = forLine ? v : opt.customer.CustomerID, user = forLine ? opt.line.Username : v;
+          act('radiusLink', { CustomerID: cid, Username: user }, 'Line linked').then(function (res) { replaceIn(S.customers, 'CustomerID', res); closeModal(); render(); if (!forLine) customerDetail(cid); });
+        });
+      }
+    });
+  }
+
+  VIEWS.lines = function (el) {
+    var f = S.f; if (!f.lFilter) f.lFilter = 'All';
+    var lines = S.lines || [];
+    var synced = str(S.settings.RadiusSyncedAt);
+    setTitle('Internet lines', '<button class="btn sm primary" data-sync>' + icon('refresh') + '<span>Sync now</span></button>');
+    var linked = lines.filter(custOfLine).length;
+    var noLine = S.customers.filter(function (c) { return c.Status === 'Active' && !lineOf(c); });
+    var soon = lines.filter(function (l) { var n = daysLeft(l.Expires); return n !== null && n >= 0 && n <= 3; });
+    var k = function (label, value, sub) { return '<div class="kpi"><div class="label">' + esc(label) + '</div><div class="value">' + value + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>'; };
+    if (!lines.length) {
+      el.innerHTML = '<div class="card"><h3>Connect your reseller panel</h3><p class="small">This page shows every line from the reseller panel (pi.mobi.net.lb): online status, expiry and today’s usage, linked to your customers. ' +
+        'It only reads from the panel. It never renews, cuts or changes a line.</p><ol class="small"><li>In Apps Script, open <b>Project Settings → Script properties</b> and add <b>RADIUS_USER</b> and <b>RADIUS_PASS</b> (your reseller login).</li>' +
+        '<li>Run <b>testRadius</b> once and allow access.</li><li>Run <b>installRadiusTrigger</b> to sync every 2 hours.</li><li>Press <b>Sync now</b> above.</li></ol></div>';
+    } else {
+      el.innerHTML = '<div class="kpis">' + k('Lines', lines.length, synced ? 'synced ' + fmtDT(synced) : '') +
+        k('Online now', lines.filter(function (l) { return l.Status === 'Online'; }).length, '') +
+        k('Expiring in 3 days', soon.length, lines.filter(function (l) { return l.Status === 'Expired'; }).length + ' already expired') +
+        k('Linked to customers', linked + ' / ' + lines.length, noLine.length + ' active customers have no line') + '</div>' +
+        '<div class="toolbar"><input type="search" id="l-q" placeholder="Search line, name, phone, village…" value="' + esc(f.lQ || '') + '">' +
+        '<div class="chips" id="l-f">' + ['All', 'Online', 'Expiring', 'Expired', 'Not linked', 'Package differs', 'Customers without line'].map(function (s) {
+          return '<button class="chip' + (f.lFilter === s ? ' on' : '') + '" data-f="' + s + '">' + s + '</button>'; }).join('') + '</div></div>' +
+        '<div class="card" style="padding:0"><div class="table-wrap"><table class="table"><thead id="l-head"></thead><tbody id="l-body"></tbody></table></div></div>';
+      var draw = function () {
+        var q = str(f.lQ).toLowerCase(), words = q ? q.split(/\s+/) : [];
+        var match = function (t) { t = t.toLowerCase(); return words.every(function (w) { return t.indexOf(w) >= 0; }); };
+        if (f.lFilter === 'Customers without line') {
+          $('#l-head').innerHTML = '<tr><th>Customer</th><th>Area</th><th>Package</th><th></th></tr>';
+          var cs = noLine.filter(function (c) { return match(c.FullName + ' ' + c.Phone + ' ' + c.Area + ' ' + c.CustomerID); });
+          $('#l-body').innerHTML = cs.length ? cs.slice(0, 400).map(function (c) { var p = plan(c.PlanID);
+            return '<tr><td class="click" data-cust="' + esc(c.CustomerID) + '"><b>' + esc(c.FullName) + '</b><div class="small muted">' + esc(c.CustomerID + (c.Phone ? ' · ' + c.Phone : '')) + '</div></td><td>' + esc(c.Area) + '</td><td>' + esc(p ? p.Name : '') + '</td><td class="right"><button class="btn sm" data-linkc="' + esc(c.CustomerID) + '">Link a line</button></td></tr>';
+          }).join('') : '<tr><td class="empty" colspan="4">Every active customer has a line.</td></tr>';
+          return;
+        }
+        $('#l-head').innerHTML = '<tr><th>Line</th><th>Customer in the app</th><th>Service</th><th>Status</th><th class="right">Today</th><th>Expires</th></tr>';
+        var rows = lines.filter(function (l) {
+          var n = daysLeft(l.Expires), c = custOfLine(l);
+          if (f.lFilter === 'Online' && l.Status !== 'Online') return false;
+          if (f.lFilter === 'Expired' && l.Status !== 'Expired') return false;
+          if (f.lFilter === 'Expiring' && !(n !== null && n >= 0 && n <= 3)) return false;
+          if (f.lFilter === 'Not linked' && c) return false;
+          if (f.lFilter === 'Package differs') { var pp = c && plan(c.PlanID); if (!pp || str(pp.Name).toLowerCase() === str(l.Service).toLowerCase()) return false; }
+          return match(l.Username + ' ' + l.Name + ' ' + l.Phone + ' ' + l.Address + ' ' + (c ? c.FullName : ''));
+        });
+        if (f.lFilter === 'Expiring') rows.sort(function (a, b) { return str(a.Expires).localeCompare(str(b.Expires)); });
+        $('#l-body').innerHTML = rows.length ? rows.slice(0, 400).map(function (l) {
+          var c = custOfLine(l);
+          return '<tr><td><b>' + esc(l.Name || l.Username) + '</b><div class="small muted">' + esc(l.Username + (l.Address ? ' · ' + l.Address : '')) + '</div></td>' +
+            '<td>' + (c ? '<a href="javascript:void 0" data-cust="' + esc(c.CustomerID) + '">' + esc(c.FullName) + '</a><div class="small muted">' + esc(c.CustomerID) + '</div>'
+              : '<button class="btn sm" data-linkl="' + esc(l.Username) + '">Link</button> <button class="btn sm ghost" data-addl="' + esc(l.Username) + '">' + icon('plus') + 'Add as customer</button>') + '</td>' +
+            '<td>' + esc(l.Service) + (function () { var pp = c && plan(c.PlanID); return pp && str(pp.Name).toLowerCase() !== str(l.Service).toLowerCase() ? '<div class="small" style="color:var(--warn)">app: ' + esc(pp.Name) + '</div>' : ''; })() + '</td><td>' + lineBadge(l.Status) + '</td><td class="right num">' + gbText(l.TodayGB) + (num(l.LimitGB) ? '<div class="small muted">of ' + num(l.LimitGB) + ' GB</div>' : '') + '</td><td class="small">' + expiryText(l.Expires) + '<div class="muted">' + esc(str(l.Expires).slice(0, 10)) + '</div></td></tr>';
+        }).join('') + (rows.length > 400 ? '<tr><td colspan="6" class="empty">Showing 400 of ' + rows.length + '. Search to narrow down.</td></tr>' : '') : '<tr><td class="empty" colspan="6">No lines match.</td></tr>';
+      };
+      draw();
+      $('#l-q').oninput = function (e) { f.lQ = e.target.value; draw(); };
+      on($('#l-f'), 'click', '[data-f]', function (e, t) { f.lFilter = t.getAttribute('data-f'); render(); });
+      on(el, 'click', '[data-cust]', function (e, t) { customerDetail(t.getAttribute('data-cust')); });
+      on(el, 'click', '[data-linkl]', function (e, t) { var u = t.getAttribute('data-linkl'); linkDialog({ line: lines.filter(function (l) { return l.Username === u; })[0] }); });
+      on(el, 'click', '[data-linkc]', function (e, t) { var id = t.getAttribute('data-linkc'); linkDialog({ customer: S.customers.filter(function (c) { return c.CustomerID === id; })[0] }); });
+      on(el, 'click', '[data-addl]', function (e, t) {
+        var u = t.getAttribute('data-addl'), l = lines.filter(function (x) { return x.Username === u; })[0];
+        confirmBox('Add ' + esc(l.Name || u) + ' as a customer?', 'Creates a customer on <b>' + esc(l.Service) + '</b>, billed monthly at the package price, linked to line <b>' + esc(u) + '</b>. You can edit the price afterwards.', 'Add customer')
+          .then(function (ok) { if (!ok) return; act('radiusAdd', { Username: u }, 'Customer added').then(function (res) { S.customers.push(res.customer); render(); customerDetail(res.customer.CustomerID); }); });
+      });
+    }
+    var sb = $('[data-sync]'); if (sb) sb.onclick = function () {
+      sb.disabled = true; sb.innerHTML = icon('refresh') + '<span>Syncing…</span>';
+      act('radiusSync', {}, null).then(function (r) {
+        toast(r.lines + ' lines synced' + (r.newLinks ? ', ' + r.newLinks + ' linked automatically' : ''));
+        return loadAll().then(render);
+      }).catch(function () { sb.disabled = false; sb.innerHTML = icon('refresh') + '<span>Sync now</span>'; });
+    };
+  };
+
   VIEWS.customers = function (el) {
     var f = S.f;
     if (!f.cStatus) f.cStatus = 'Active';
@@ -936,6 +1066,14 @@
         '<div class="grid2"><dl class="kv">' + kv('Phone', c.Phone) + kv('Area', c.Area) + kv('Address', c.Address) + kv('Package', p ? p.Name + (p.Speed ? ' (' + p.Speed + ')' : '') : '—') +
         kv('Billing', c.Cycle) + kv('Price', CORE.isTrue(c.Free) ? 'Free (no bills)' + (p ? ' · package ' + money(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : '') : money(price) + (num(c.CustomPrice) ? ' (custom' + (p && econ(c).diff > 0.004 ? ', ' + money(econ(c).diff) + ' off' : '') + ')' : '')) + kv('Notes', c.Notes) + '</dl>' +
         '<div><div class="section-title">Configuration</div>' + (cfgKeys.length ? '<dl class="kv">' + cfgKeys.map(function (k) { return kv(k, cfg[k]); }).join('') + '</dl>' : '<div class="muted small">No configuration saved.</div>') + '</div></div>' +
+        '<div class="section-title">Internet line</div><div id="cd-line">' + (function () {
+          var l = lineOf(c);
+          if (!c.RadiusUser) return '<div class="row-gap"><span class="small muted">Not linked to a reseller line yet.</span><span class="spacer"></span><button class="btn sm" data-linkline>Link a line</button></div>';
+          if (!l) return '<div class="row-gap"><span class="small">Line <b>' + esc(c.RadiusUser) + '</b>, not in the last sync.</span><span class="spacer"></span><button class="btn sm" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>';
+          return '<div class="row-gap">' + lineBadge(l.Status) + '<b>' + esc(l.Username) + '</b><span class="small muted">' + esc(l.Service) + '</span>' + (p && str(l.Service) && str(l.Service).toLowerCase() !== str(p.Name).toLowerCase() ? '<span class="badge unpaid" title="The reseller line and the package in the app are different">Package in app: ' + esc(p.Name) + '</span>' : '') + '<span class="spacer"></span><button class="btn sm ghost" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>' +
+            '<dl class="kv" style="margin-top:8px"><dt>Today</dt><dd>' + gbText(l.TodayGB) + (num(l.LimitGB) ? ' of ' + num(l.LimitGB) + ' GB' : '') + '</dd><dt>Expires</dt><dd>' + esc(str(l.Expires)) + ' · ' + expiryText(l.Expires) + '</dd>' +
+            (l.LastActivity ? '<dt>Last activity</dt><dd>' + esc(l.LastActivity) + '</dd>' : '') + '</dl><div id="cd-hist" class="small muted">Loading usage…</div>';
+        })() + '</div>' +
         '<div class="section-title">Online account</div><div class="row-gap">' +
         (CORE.isTrue(c.PortalEnabled) ? '<span class="badge paid">On</span><span class="small">Logs in with <b>' + esc(c.CustomerID) + '</b>' + (c.Phone ? ' or <b>' + esc(c.Phone) + '</b>' : '') + '</span>' : '<span class="badge void">Off</span><span class="small muted">The customer can’t log in yet.</span>') +
         '<span class="spacer"></span><button class="btn sm" data-portal>' + (CORE.isTrue(c.PortalEnabled) ? 'Reset password / turn off' : 'Set up online account') + '</button></div>' +
@@ -948,6 +1086,14 @@
         on(m, 'click', '[data-view]', function (e, t) { showReceipt(t.getAttribute('data-view')); });
         $('[data-edit]', m).onclick = function () { customerForm(c); };
         $('[data-portal]', m).onclick = function () { portalDialog(c); };
+        var ll = $('[data-linkline]', m); if (ll) ll.onclick = function () { linkDialog({ customer: c }); };
+        var ul = $('[data-unlink]', m); if (ul) ul.onclick = function () {
+          act('radiusLink', { CustomerID: c.CustomerID, Username: '' }, 'Line unlinked').then(function (res) { replaceIn(S.customers, 'CustomerID', res); render(); customerDetail(c.CustomerID); });
+        };
+        if ($('#cd-hist', m)) api('lineInfo', { CustomerID: c.CustomerID }).then(function (info) {
+          var box = $('#cd-hist', m); if (!box) return;
+          box.innerHTML = info && info.history && info.history.length ? usageBars(info.history) : 'Usage history starts with the next sync.';
+        }).catch(function () { var box = $('#cd-hist', m); if (box) box.textContent = ''; });
         $('[data-rec]', m).onclick = function () {
           openModal({
             title: 'New receipt — ' + c.FullName,

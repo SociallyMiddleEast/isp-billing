@@ -137,3 +137,14 @@ You can read the sheet and filter it freely. Avoid editing IDs, or the `Status` 
 - Google Apps Script answers in about 1–2 seconds per action. That is fine for an office plus a few field workers.
 - The app loads unpaid receipts plus about the last 14 months of history. Older receipts stay in the sheet.
 - Sign-in lasts 12 hours, then the user must sign in again.
+
+
+## Reseller panel (PROradius) — lines, status and daily usage
+
+The app can read your lines from the reseller panel (pi.mobi.net.lb). It **only reads**: it never renews, cuts or changes a line.
+
+1. Apps Script → **Project Settings → Script properties** → add `RADIUS_USER` and `RADIUS_PASS` (your reseller login). Optional: `RADIUS_URL` (default `https://pi.mobi.net.lb`).
+2. Run **testRadius** once and allow access. The log shows how many lines it found.
+3. Run **installRadiusTrigger** to sync every 2 hours.
+
+Each sync updates the **Lines** tab (one row per line) and the **Usage** tab (one row per line per day, kept 120 days). Customers are linked to lines through the `RadiusUser` column: automatically when exactly one line matches the phone number (or, failing that, the name), otherwise from the **Lines** page in the staff app. Linked customers see their status, today's usage, renewal date and a 30-day usage chart in **My account**.
