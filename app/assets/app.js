@@ -869,6 +869,26 @@
       return '<div class="ub" title="' + esc(h.Date + ': ' + gbText(h.GB)) + '"><i style="height:' + Math.max(3, num(h.GB) / max * 100) + '%"></i></div>';
     }).join('') + '</div><div class="ubars-ax"><span>' + esc(fmtDate(hist[0].Date)) + '</span><span>' + esc(fmtDate(hist[hist.length - 1].Date)) + '</span></div>';
   }
+  var MOBI = 'https://pi.mobi.net.lb';
+  function copyText(t) {
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).catch(function () {}); return true; } } catch (e) { }
+    try { var a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); var ok = document.execCommand('copy'); a.remove(); return ok; } catch (e) { return false; }
+  }
+  /** Renew happens on the Mobi site: copy the username, open the subscriber list there (it has the Renew buttons). */
+  function renewOnMobi(username) {
+    if (username) copyText(username);
+    window.open(MOBI + '/users', '_blank', 'noopener');
+    toast(username ? 'Copied “' + username + '”. Paste it in Mobi’s search, then press Renew.' : 'Opened Mobi. Find the customer and press Renew.');
+  }
+  function openOnMobi(username) { window.open(MOBI + '/users/edit/' + encodeURIComponent(username), '_blank', 'noopener'); }
+  document.addEventListener('click', function (e) {
+    var r = e.target.closest && e.target.closest('[data-mobi-renew]'); if (r) { e.preventDefault(); e.stopPropagation(); return renewOnMobi(r.getAttribute('data-mobi-renew')); }
+    var o = e.target.closest && e.target.closest('[data-mobi-open]'); if (o) { e.preventDefault(); e.stopPropagation(); return openOnMobi(o.getAttribute('data-mobi-open')); }
+  }, true);
+  function renewBtns(username, compact) {
+    return '<button class="btn sm primary" data-mobi-renew="' + esc(username || '') + '" title="Opens pi.mobi.net.lb; the username is copied for the search box">' + icon('refresh') + '<span>' + (compact ? 'Renew' : 'Renew on Mobi') + '</span></button>' +
+      (username && !compact ? '<button class="btn sm" data-mobi-open="' + esc(username) + '">Open on Mobi</button>' : '');
+  }
   function lineOf(c) { var u = str(c && c.RadiusUser).toLowerCase(); return u ? (S.lines || []).filter(function (l) { return str(l.Username).toLowerCase() === u; })[0] || null : null; }
   function custOfLine(l) { var u = str(l.Username).toLowerCase(); return S.customers.filter(function (c) { return str(c.RadiusUser).toLowerCase() === u; })[0] || null; }
   function daysLeft(exp) {
@@ -951,7 +971,7 @@
           }).join('') : '<tr><td class="empty" colspan="4">Every active customer has a line.</td></tr>';
           return;
         }
-        $('#l-head').innerHTML = '<tr><th>Line</th><th>Customer in the app</th><th>Service</th><th>Status</th><th class="right">Today</th><th>Expires</th></tr>';
+        $('#l-head').innerHTML = '<tr><th>Line</th><th>Customer in the app</th><th>Service</th><th>Status</th><th class="right">Today</th><th>Expires</th><th></th></tr>';
         var rows = lines.filter(function (l) {
           var n = daysLeft(l.Expires), c = custOfLine(l);
           if (f.lFilter === 'Online' && l.Status !== 'Online') return false;
@@ -967,8 +987,8 @@
           return '<tr><td><b>' + esc(l.Name || l.Username) + '</b><div class="small muted">' + esc(l.Username + (l.Address ? ' · ' + l.Address : '')) + '</div></td>' +
             '<td>' + (c ? '<a href="javascript:void 0" data-cust="' + esc(c.CustomerID) + '">' + esc(c.FullName) + '</a><div class="small muted">' + esc(c.CustomerID) + '</div>'
               : '<button class="btn sm" data-linkl="' + esc(l.Username) + '">Link</button> <button class="btn sm ghost" data-addl="' + esc(l.Username) + '">' + icon('plus') + 'Add as customer</button>') + '</td>' +
-            '<td>' + esc(l.Service) + (function () { var pp = c && plan(c.PlanID); return pp && str(pp.Name).toLowerCase() !== str(l.Service).toLowerCase() ? '<div class="small" style="color:var(--warn)">app: ' + esc(pp.Name) + '</div>' : ''; })() + '</td><td>' + lineBadge(l.Status) + '</td><td class="right num">' + gbText(l.TodayGB) + (num(l.LimitGB) ? '<div class="small muted">of ' + num(l.LimitGB) + ' GB</div>' : '') + '</td><td class="small">' + expiryText(l.Expires) + '<div class="muted">' + esc(str(l.Expires).slice(0, 10)) + '</div></td></tr>';
-        }).join('') + (rows.length > 400 ? '<tr><td colspan="6" class="empty">Showing 400 of ' + rows.length + '. Search to narrow down.</td></tr>' : '') : '<tr><td class="empty" colspan="6">No lines match.</td></tr>';
+            '<td>' + esc(l.Service) + (function () { var pp = c && plan(c.PlanID); return pp && str(pp.Name).toLowerCase() !== str(l.Service).toLowerCase() ? '<div class="small" style="color:var(--warn)">app: ' + esc(pp.Name) + '</div>' : ''; })() + '</td><td>' + lineBadge(l.Status) + '</td><td class="right num">' + gbText(l.TodayGB) + (num(l.LimitGB) ? '<div class="small muted">of ' + num(l.LimitGB) + ' GB</div>' : '') + '</td><td class="small">' + expiryText(l.Expires) + '<div class="muted">' + esc(str(l.Expires).slice(0, 10)) + '</div></td><td class="right" style="white-space:nowrap">' + renewBtns(l.Username, true) + '</td></tr>';
+        }).join('') + (rows.length > 400 ? '<tr><td colspan="7" class="empty">Showing 400 of ' + rows.length + '. Search to narrow down.</td></tr>' : '') : '<tr><td class="empty" colspan="7">No lines match.</td></tr>';
       };
       draw();
       $('#l-q').oninput = function (e) { f.lQ = e.target.value; draw(); };
@@ -1095,9 +1115,9 @@
         '<div><div class="section-title">Configuration</div>' + (cfgKeys.length ? '<dl class="kv">' + cfgKeys.map(function (k) { return kv(k, cfg[k]); }).join('') + '</dl>' : '<div class="muted small">No configuration saved.</div>') + '</div></div>' +
         '<div class="section-title">Internet line</div><div id="cd-line">' + (function () {
           var l = lineOf(c);
-          if (!c.RadiusUser) return '<div class="row-gap"><span class="small muted">Not linked to a reseller line yet.</span><span class="spacer"></span><button class="btn sm" data-linkline>Link a line</button></div>';
-          if (!l) return '<div class="row-gap"><span class="small">Line <b>' + esc(c.RadiusUser) + '</b>, not in the last sync.</span><span class="spacer"></span><button class="btn sm" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>';
-          return '<div class="row-gap">' + lineBadge(l.Status) + '<b>' + esc(l.Username) + '</b><span class="small muted">' + esc(l.Service) + '</span>' + (p && str(l.Service) && str(l.Service).toLowerCase() !== str(p.Name).toLowerCase() ? '<span class="badge unpaid" title="The reseller line and the package in the app are different">Package in app: ' + esc(p.Name) + '</span>' : '') + '<span class="spacer"></span><button class="btn sm ghost" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>' +
+          if (!c.RadiusUser) return '<div class="row-gap"><span class="small muted">Not linked to a reseller line yet.</span><span class="spacer"></span>' + renewBtns('') + '<button class="btn sm" data-linkline>Link a line</button></div>';
+          if (!l) return '<div class="row-gap"><span class="small">Line <b>' + esc(c.RadiusUser) + '</b>, not in the last sync.</span><span class="spacer"></span>' + renewBtns(c.RadiusUser) + '<button class="btn sm" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>';
+          return '<div class="row-gap">' + lineBadge(l.Status) + '<b>' + esc(l.Username) + '</b><span class="small muted">' + esc(l.Service) + '</span>' + (p && str(l.Service) && str(l.Service).toLowerCase() !== str(p.Name).toLowerCase() ? '<span class="badge unpaid" title="The reseller line and the package in the app are different">Package in app: ' + esc(p.Name) + '</span>' : '') + '<span class="spacer"></span>' + renewBtns(l.Username) + '<button class="btn sm ghost" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>' +
             '<dl class="kv" style="margin-top:8px"><dt>Today</dt><dd>' + gbText(l.TodayGB) + (num(l.LimitGB) ? ' of ' + num(l.LimitGB) + ' GB' : '') + '</dd><dt>Expires</dt><dd>' + esc(str(l.Expires)) + ' · ' + expiryText(l.Expires) + '</dd>' +
             (l.LastActivity ? '<dt>Last activity</dt><dd>' + esc(l.LastActivity) + '</dd>' : '') + '</dl><div id="cd-hist" class="small muted">Loading usage…</div>';
         })() + '</div>' +
