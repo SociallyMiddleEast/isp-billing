@@ -367,3 +367,17 @@ input[type=search] { background: #fff; border-color: #e1e4ee; }
 .ld-body .kpi .value { font-size: 17px !important; }
 .ld-body .kpi.has-ic { grid-template-columns: 36px 1fr; }
 .ld-body .kpi-ic { width: 36px; height: 36px; }
+.bar-tip { position: fixed; z-index: 300; display: none; background: #1a1d2e; color: #fff; font-size: 12.5px; line-height: 1.5; padding: 7px 10px; border-radius: 9px; pointer-events: none; box-shadow: 0 6px 18px rgba(0,0,0,.18); white-space: nowrap; }
+.bar-tip i.tq, .bar-tip i.tf { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.bar-tip i.tq { background: #8b85ff; } .bar-tip i.tf { background: #34d399; }
+.ubars .ub { cursor: pointer; border-radius: 3px; }
+.ubars .ub:hover, .ubars .ub.tip-on { background: #eef0ff; }
+.loc-map { height: 340px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #eef1f5; margin-top: 8px; z-index: 0; position: relative; }
+.loc-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.loc-tools input { flex: 1 1 240px; }
+@media (max-width: 600px) { .loc-map { height: 280px; } }
+.loc-pin span { display: block; width: 28px; height: 28px; border-radius: 50% 50% 50% 0; background: #5b54f0; transform: rotate(-45deg); border: 3px solid #fff; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+.loc-pin span::after { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #fff; left: 7px; top: 7px; }
+.loc-sw { display: flex; background: #fff; border-radius: 9px; box-shadow: 0 1px 5px rgba(0,0,0,.25); overflow: hidden; }
+.loc-sw button { border: 0; background: #fff; padding: 6px 11px; font: 600 12.5px Inter, sans-serif; cursor: pointer; color: #4c5267; }
+.loc-sw button.on { background: #5b54f0; color: #fff; }

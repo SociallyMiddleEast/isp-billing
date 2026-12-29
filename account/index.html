@@ -77,6 +77,8 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
 .usage .ax{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2)}
 .uchart{position:relative;margin-top:6px}.uchart .g{display:flex;align-items:flex-end;gap:4px;height:140px;border-bottom:1px solid var(--line)}
 .uchart .d{flex:1;display:flex;align-items:flex-end;gap:2px;height:100%;min-width:6px;cursor:pointer;border-radius:4px;border:0;background:none;padding:0}.uchart .d:hover{background:#f2f3fa}.uchart .d.sel{background:#e9e8fd;outline:2px solid #5b54f0;outline-offset:1px}
+.btip{position:fixed;z-index:80;display:none;background:#1a1d2e;color:#fff;font-size:13px;line-height:1.5;padding:7px 10px;border-radius:9px;pointer-events:none;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.hrs span{cursor:pointer;border-radius:2px}.hrs span:hover{background:#e9e8fd}
 .dayp{margin-top:14px;display:grid;gap:10px}.dayp label{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px}.dayp input{width:auto;min-height:40px}
 .dayc{background:var(--bg);border-radius:14px;padding:12px 14px}.row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}.row3 span{display:block;font-size:12px;color:var(--ink2)}.row3 b{font-variant-numeric:tabular-nums}
 .hrs{display:flex;align-items:flex-end;gap:2px;height:70px;margin-top:4px}.hrs span{flex:1;display:flex;align-items:flex-end;gap:1px;height:100%}.hrs i{flex:1;border-radius:2px 2px 0 0;min-height:1px}.hrs i.r{background:#5b54f0}.hrs i.f{background:#1fa774}
@@ -175,6 +177,18 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
     return Math.ceil((new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) - new Date()) / 86400000);
   }
   let uSel = null;
+  (function () {
+    let tip = null, cur = null;
+    const show = el => { if (!tip) { tip = document.createElement('div'); tip.className = 'btip'; document.body.appendChild(tip); }
+      cur = el; tip.innerHTML = el.getAttribute('data-tip'); tip.style.display = 'block';
+      const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+      tip.style.top = (r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8) + 'px'; };
+    const hide = () => { if (tip) tip.style.display = 'none'; cur = null; };
+    document.addEventListener('mouseover', e => { const el = e.target.closest && e.target.closest('[data-tip]'); el ? show(el) : cur && hide(); });
+    document.addEventListener('click', e => { const el = e.target.closest && e.target.closest('[data-tip]'); el ? show(el) : hide(); });
+    document.addEventListener('scroll', hide, true);
+  })();
   function drawUsage(u) {
     const box = $('#useCard');
     if (!u) { box.innerHTML = '<h2>Your internet</h2><div class="muted">Your usage will show here soon.</div>'; return; }
@@ -202,7 +216,7 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
       (u.UpdatedAt ? '<div class="small muted" style="margin-top:8px">Updated ' + fdate(u.UpdatedAt) + ' ' + new Date(u.UpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</div>' : '');
     if (!days.length) return;
     const el = $('#uchart'), max = Math.max(0.01, ...days.map(d => Math.max(d.r, d.f)));
-    el.innerHTML = '<div class="g">' + days.map((d, i) => '<button type="button" class="d' + (d.Date === uSel ? ' sel' : '') + '" data-day="' + d.Date + '" aria-label="' + esc(fdate(d.Date)) + '"><i class="r" style="height:' + (d.r / max * 100) + '%"></i>' + (hasSplit ? '<i class="f" style="height:' + (d.f / max * 100) + '%"></i>' : '') + '</button>').join('') + '</div>' +
+    el.innerHTML = '<div class="g">' + days.map((d, i) => '<button type="button" class="d' + (d.Date === uSel ? ' sel' : '') + '" data-day="' + d.Date + '" aria-label="' + esc(fdate(d.Date)) + '" data-tip="' + esc('<b>' + fdate(d.Date) + '</b><br>' + (hasSplit ? 'Internet &amp; apps: ' + gbt(d.r) + '<br>Streaming: ' + gbt(d.f) + '<br>' : '') + 'Total: ' + gbt(d.r + d.f)) + '"><i class="r" style="height:' + (d.r / max * 100) + '%"></i>' + (hasSplit ? '<i class="f" style="height:' + (d.f / max * 100) + '%"></i>' : '') + '</button>').join('') + '</div>' +
       '<div class="ax"><span>' + fdate(days[0].Date) + '</span><span>' + fdate(days[days.length - 1].Date) + '</span></div>';
     const pick = date => {
       uSel = date; const d = days.find(x => x.Date === date);
@@ -212,7 +226,7 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
       const hmax = Math.max(0.01, ...hrs.map(h => Math.max(+h.GB || 0, +h.FreeGB || 0)));
       $('#udayInfo').innerHTML = d ? '<div class="dayc"><b>' + esc(fdate(date)) + (isToday ? ' · today' : '') + '</b>' +
         '<div class="row3"><div><span>Total</span><b>' + gbt(d.r + d.f) + '</b></div>' + (hasSplit ? '<div><span>Internet &amp; apps</span><b style="color:#5b54f0">' + gbt(d.r) + '</b></div><div><span>Streaming</span><b style="color:#1a8a62">' + gbt(d.f) + '</b></div>' : '') + '</div>' +
-        (hrs.length ? '<div class="small muted" style="margin-top:10px">By hour</div><div class="hrs">' + hrs.map(h => '<span title="' + esc(h.Hour + ':00 · ' + gbt(h.GB) + ' + ' + gbt(h.FreeGB) + ' streaming') + '"><i class="r" style="height:' + ((+h.GB || 0) / hmax * 100) + '%"></i><i class="f" style="height:' + ((+h.FreeGB || 0) / hmax * 100) + '%"></i></span>').join('') + '</div><div class="ax"><span>' + esc(hrs[0].Hour) + ':00</span><span>' + esc(hrs[hrs.length - 1].Hour) + ':00</span></div>' : '') +
+        (hrs.length ? '<div class="small muted" style="margin-top:10px">By hour</div><div class="hrs">' + hrs.map(h => '<span data-tip="' + esc('<b>' + h.Hour + ':00</b><br>Internet &amp; apps: ' + gbt(h.GB) + '<br>Streaming: ' + gbt(h.FreeGB)) + '"><i class="r" style="height:' + ((+h.GB || 0) / hmax * 100) + '%"></i><i class="f" style="height:' + ((+h.FreeGB || 0) / hmax * 100) + '%"></i></span>').join('') + '</div><div class="ax"><span>' + esc(hrs[0].Hour) + ':00</span><span>' + esc(hrs[hrs.length - 1].Hour) + ':00</span></div>' : '') +
         '</div>' : '<div class="muted small">No usage recorded that day.</div>';
     };
     el.querySelectorAll('.d').forEach(b => b.onclick = () => pick(b.dataset.day));

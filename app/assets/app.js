@@ -866,7 +866,7 @@
   function usageBars(hist) {
     var max = Math.max.apply(null, hist.map(function (h) { return num(h.GB); }).concat([0.01]));
     return '<div class="small muted" style="margin:6px 0 4px">Daily usage, last ' + hist.length + ' day' + (hist.length > 1 ? 's' : '') + '</div><div class="ubars">' + hist.map(function (h) {
-      return '<div class="ub" title="' + esc(h.Date + ': ' + gbText(h.GB)) + '"><i style="height:' + Math.max(3, num(h.GB) / max * 100) + '%"></i></div>';
+      return '<div class="ub" data-tip="' + esc('<b>' + fmtDate(h.Date) + '</b><br>' + gbText(h.GB)) + '"><i style="height:' + Math.max(3, num(h.GB) / max * 100) + '%"></i></div>';
     }).join('') + '</div><div class="ubars-ax"><span>' + esc(fmtDate(hist[0].Date)) + '</span><span>' + esc(fmtDate(hist[hist.length - 1].Date)) + '</span></div>';
   }
   var MOBI = 'https://pi.mobi.net.lb';
@@ -886,16 +886,32 @@
     var se = e.target.closest && e.target.closest('[data-mobi-sessions]'); if (se) { e.preventDefault(); e.stopPropagation(); return window.open(MOBI + '/users/' + encodeURIComponent(se.getAttribute('data-mobi-sessions')) + '/sessions', '_blank', 'noopener'); }
     var o = e.target.closest && e.target.closest('[data-mobi-open]'); if (o) { e.preventDefault(); e.stopPropagation(); return openOnMobi(o.getAttribute('data-mobi-open')); }
   }, true);
+  (function () {                                   // hover / tap tooltips for chart bars
+    var tip = null, cur = null;
+    function ensure() { if (!tip) { tip = document.createElement('div'); tip.className = 'bar-tip'; document.body.appendChild(tip); } return tip; }
+    function show(el) {
+      cur = el; var t = ensure(); t.innerHTML = el.getAttribute('data-tip'); t.style.display = 'block';
+      var r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+      var x = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2)), y = r.top - h - 8;
+      if (y < 8) y = r.bottom + 8;
+      t.style.left = x + 'px'; t.style.top = y + 'px';
+      $$('.tip-on').forEach(function (e) { e.classList.remove('tip-on'); }); el.classList.add('tip-on');
+    }
+    function hide() { if (tip) tip.style.display = 'none'; if (cur) cur.classList.remove('tip-on'); cur = null; }
+    document.addEventListener('mouseover', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) show(el); else if (cur && !(e.target.closest && e.target.closest('.bar-tip'))) hide(); });
+    document.addEventListener('click', function (e) { var el = e.target.closest && e.target.closest('[data-tip]'); if (el) { show(el); } else hide(); });
+    document.addEventListener('scroll', hide, true);
+  })();
   function renewBtns(username, compact) {
     return '<button class="btn sm primary" data-mobi-renew="' + esc(username || '') + '" title="Opens pi.mobi.net.lb; the username is copied for the search box">' + icon('refresh') + '<span>' + (compact ? 'Renew' : 'Renew on Mobi') + '</span></button>' +
-      (username && !compact ? '<button class="btn sm" data-mobi-open="' + esc(username) + '">Open on Mobi</button>' : '');
+      '';
   }
   function splitBars(sp) {
     var d = sp.daily.slice(-30), mon = (sp.monthly || [])[(sp.monthly || []).length - 1];
     var max = Math.max.apply(null, d.map(function (x) { return Math.max(num(x.GB), num(x.FreeGB)); }).concat([0.01]));
     return (mon ? '<div class="small" style="margin:8px 0 4px">This month: <b>' + gbText(num(mon.GB) + num(mon.FreeGB)) + '</b>, of which <b style="color:#5b54f0">' + gbText(mon.GB) + '</b> internet &amp; apps and <b style="color:#1a8a62">' + gbText(mon.FreeGB) + '</b> streaming (free)</div>' : '') +
       '<div class="ubars split">' + d.map(function (x) {
-        return '<div class="ub" title="' + esc(x.Date + ': ' + gbText(x.GB) + ' internet, ' + gbText(x.FreeGB) + ' streaming') + '"><i class="r" style="height:' + Math.max(2, num(x.GB) / max * 100) + '%"></i><i class="f" style="height:' + Math.max(2, num(x.FreeGB) / max * 100) + '%"></i></div>';
+        return '<div class="ub" data-tip="' + esc('<b>' + fmtDate(x.Date) + '</b><br><i class=tq></i>Internet &amp; apps: ' + gbText(x.GB) + '<br><i class=tf></i>Streaming: ' + gbText(x.FreeGB) + '<br>Total: ' + gbText(num(x.GB) + num(x.FreeGB))) + '"><i class="r" style="height:' + Math.max(2, num(x.GB) / max * 100) + '%"></i><i class="f" style="height:' + Math.max(2, num(x.FreeGB) / max * 100) + '%"></i></div>';
       }).join('') + '</div><div class="ubars-ax"><span>' + esc(fmtDate(d[0].Date)) + '</span><span>' + esc(fmtDate(d[d.length - 1].Date)) + '</span></div>' +
       '<div class="legend" style="margin-top:6px"><span><i style="background:#5b54f0"></i>Internet &amp; apps</span><span><i style="background:#1fa774"></i>Streaming (Netflix, Shahid, Cablevision)</span></div>';
   }
@@ -915,7 +931,7 @@
   function pairBars(rows, labelKey) {          // rows: [{label, r, f}]
     var max = Math.max.apply(null, rows.map(function (x) { return Math.max(x.r, x.f); }).concat([0.01]));
     return '<div class="ubars split" style="height:150px">' + rows.map(function (x) {
-      return '<div class="ub" title="' + esc(x.label + ': ' + gbText(x.r) + ' quota, ' + gbText(x.f) + ' free') + '"><i class="r" style="height:' + Math.max(1, x.r / max * 100) + '%"></i><i class="f" style="height:' + Math.max(1, x.f / max * 100) + '%"></i></div>';
+      return '<div class="ub" data-tip="' + esc('<b>' + x.label + '</b><br><i class=tq></i>Quota: ' + gbText(x.r) + '<br><i class=tf></i>Free quota: ' + gbText(x.f) + '<br>Total: ' + gbText(x.r + x.f)) + '"><i class="r" style="height:' + Math.max(1, x.r / max * 100) + '%"></i><i class="f" style="height:' + Math.max(1, x.f / max * 100) + '%"></i></div>';
     }).join('') + '</div><div class="ubars-ax"><span>' + esc(rows[0].label) + '</span><span>' + esc(rows[rows.length - 1].label) + '</span></div>' +
       '<div class="legend" style="margin-top:6px"><span><i style="background:#5b54f0"></i>Quota (internet &amp; apps)</span><span><i style="background:#1fa774"></i>Free quota (streaming)</span></div>';
   }
@@ -987,10 +1003,15 @@
               body.innerHTML = '<div class="card"><h3>Login &amp; service</h3>' + kvRows([['Username', i.Username], ['Service', i.Service], ['Expires on', i.ExpiresOn], ['Created', i.Created]]) +
                 '<div class="small muted" style="margin-top:6px">Imported once from the reseller panel. The details below are kept and edited here.</div></div>' + editForm('Info', LI_FIELDS, i);
             } else {
-              var lat = parseFloat(i.Latitude), lng = parseFloat(i.Longitude), has = isFinite(lat) && isFinite(lng) && (lat || lng);
-              body.innerHTML = editForm('Location', [['Where the line is', LOC_FIELDS]], i,
-                has ? '<div class="row-gap" style="margin-top:10px"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + lat + ',' + lng + '">Open in Google Maps</a><span class="small muted">' + lat.toFixed(6) + ', ' + lng.toFixed(6) + '</span></div>'
-                  : '<div class="small muted" style="margin-top:8px">Tip: in Google Maps, long-press the house, copy the two numbers, and paste them as latitude and longitude.</div>');
+              body.innerHTML = editForm('Location', [['Address', [['Address', 'Address'], ['Region', 'Region'], ['Building', 'Building']]]], i,
+                '<div class="section-title">Pin on the map</div>' +
+                '<div class="loc-tools"><input id="loc-paste" placeholder="Paste a Google Maps link or coordinates (33.95, 35.67)"><button type="button" class="btn sm" data-loc-paste>Use</button>' +
+                '<button type="button" class="btn sm" data-loc-gps>' + icon('wifi') + '<span>My location</span></button></div>' +
+                '<div id="loc-map" class="loc-map"><div class="empty">Loading map…</div></div>' +
+                '<div class="row-gap small" style="margin-top:6px"><span class="muted">Tap the map or drag the pin to set the exact spot.</span><span class="spacer"></span><span id="loc-xy" class="num"></span>' +
+                '<a id="loc-g" class="btn sm" target="_blank" rel="noopener" style="display:none">Open in Google Maps</a><button type="button" class="btn sm ghost" data-loc-clear>Clear pin</button></div>' +
+                '<input type="hidden" name="Latitude" value="' + esc(i.Latitude || '') + '"><input type="hidden" name="Longitude" value="' + esc(i.Longitude || '') + '">');
+              initLocMap(m, i);
             }
             bindForm();
           }, fail);
@@ -1060,6 +1081,75 @@
         show('overview');
       }
     });
+  }
+  /* ---- map picker (Leaflet + OpenStreetMap / satellite) ---- */
+  var leafletP = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletP) return leafletP;
+    leafletP = new Promise(function (res, rej) {
+      var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'; document.head.appendChild(css);
+      var js = document.createElement('script'); js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+      js.onload = function () { res(window.L); }; js.onerror = function () { leafletP = null; rej(new Error('The map could not load. Check the internet connection.')); };
+      document.head.appendChild(js);
+    });
+    return leafletP;
+  }
+  function parseCoords(t) {
+    t = str(t); if (!t) return null;
+    var m = t.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i) || t.match(/(-?\d{1,2}\.\d{3,})\s*[, ]\s*(-?\d{1,3}\.\d{3,})/);
+    if (!m) return null;
+    var la = parseFloat(m[1]), lo = parseFloat(m[2]);
+    return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null;
+  }
+  function initLocMap(m, info) {
+    var box = $('#loc-map', m), latIn = $('input[name=Latitude]', m), lngIn = $('input[name=Longitude]', m);
+    var la0 = parseFloat(info.Latitude), lo0 = parseFloat(info.Longitude), has = isFinite(la0) && isFinite(lo0) && (la0 || lo0);
+    var setText = function () {
+      var la = parseFloat(latIn.value), lo = parseFloat(lngIn.value), ok = isFinite(la) && isFinite(lo);
+      $('#loc-xy', m).textContent = ok ? la.toFixed(6) + ', ' + lo.toFixed(6) : 'No pin yet';
+      var g = $('#loc-g', m); g.style.display = ok ? '' : 'none'; if (ok) g.href = 'https://www.google.com/maps?q=' + la + ',' + lo;
+    };
+    setText();
+    loadLeaflet().then(function (L) {
+      if (!document.body.contains(box)) return;
+      box.innerHTML = '';
+      var center = has ? [la0, lo0] : [33.9040, 35.6630];            // default: Metn area
+      L.Icon.Default.imagePath = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/';
+      var map = L.map(box, { zoomControl: true }).setView(center, has ? 18 : 13);
+      var street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+      var sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery © Esri' });
+      (has ? sat : street).addTo(map);
+      var Sw = L.Control.extend({ options: { position: 'topright' }, onAdd: function () {
+        var d = L.DomUtil.create('div', 'loc-sw'); d.innerHTML = '<button type="button" data-ly="m">Map</button><button type="button" data-ly="s">Satellite</button>';
+        L.DomEvent.disableClickPropagation(d);
+        var mark = function () { $$('[data-ly]', d).forEach(function (b) { b.classList.toggle('on', (b.getAttribute('data-ly') === 's') === map.hasLayer(sat)); }); };
+        d.onclick = function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-ly'); if (!k) return; if (k === 's') { map.removeLayer(street); sat.addTo(map); } else { map.removeLayer(sat); street.addTo(map); } mark(); };
+        setTimeout(mark, 0); return d; } });
+      new Sw().addTo(map);
+      var pin = null;
+      var place = function (la, lo, zoom) {
+        latIn.value = la.toFixed(6); lngIn.value = lo.toFixed(6); setText();
+        if (!pin) { pin = L.marker([la, lo], { draggable: true, icon: L.divIcon({ className: 'loc-pin', html: '<span></span>', iconSize: [28, 38], iconAnchor: [14, 37] }) }).addTo(map); pin.on('dragend', function () { var p = pin.getLatLng(); place(p.lat, p.lng); }); }
+        else pin.setLatLng([la, lo]);
+        if (zoom) map.setView([la, lo], Math.max(map.getZoom(), 17));
+      };
+      if (has) place(la0, lo0);
+      map.on('click', function (e) { place(e.latlng.lat, e.latlng.lng); });
+      setTimeout(function () { map.invalidateSize(); }, 150);
+      $('[data-loc-paste]', m).onclick = function () {
+        var c = parseCoords($('#loc-paste', m).value);
+        if (!c) return toast('Couldn’t find coordinates. In Google Maps, long-press the spot and copy the numbers, or share the place and paste the full link.', true);
+        place(c[0], c[1], true);
+      };
+      $('#loc-paste', m).onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('[data-loc-paste]', m).click(); } };
+      $('[data-loc-gps]', m).onclick = function () {
+        if (!navigator.geolocation) return toast('This device can’t share its location.', true);
+        navigator.geolocation.getCurrentPosition(function (p) { place(p.coords.latitude, p.coords.longitude, true); },
+          function () { toast('Location permission was refused.', true); }, { enableHighAccuracy: true, timeout: 12000 });
+      };
+      $('[data-loc-clear]', m).onclick = function () { latIn.value = ''; lngIn.value = ''; if (pin) { map.removeLayer(pin); pin = null; } setText(); };
+    }, function (e) { box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
   }
   function lineOf(c) { var u = str(c && c.RadiusUser).toLowerCase(); return u ? (S.lines || []).filter(function (l) { return str(l.Username).toLowerCase() === u; })[0] || null : null; }
   function custOfLine(l) { var u = str(l.Username).toLowerCase(); return S.customers.filter(function (c) { return str(c.RadiusUser).toLowerCase() === u; })[0] || null; }
@@ -1296,7 +1386,7 @@
             (l.Created ? '<dt>Line created</dt><dd>' + esc(l.Created) + '</dd>' : '') +
             (l.IP ? '<dt>IP address</dt><dd class="num">' + esc(l.IP) + '</dd>' : '') +
             (l.MAC ? '<dt>MAC address</dt><dd class="num">' + esc(l.MAC) + '</dd>' : '') + '</dl>' +
-            '<div class="row-gap" style="margin-top:6px"><button class="btn sm primary" data-ld-full="' + esc(l.Username) + '">Full line details</button><button class="btn sm" data-mobi-sessions="' + esc(l.Username) + '">View sessions on Mobi</button></div><div id="cd-hist" class="small muted">Loading usage…</div>';
+            '<div class="row-gap" style="margin-top:6px"><button class="btn sm primary" data-ld-full="' + esc(l.Username) + '">Full line details</button></div><div id="cd-hist" class="small muted">Loading usage…</div>';
         })() + '</div>' +
         '<div class="section-title">Online account</div><div class="row-gap">' +
         (CORE.isTrue(c.PortalEnabled) ? '<span class="badge paid">On</span><span class="small">Logs in with <b>' + esc(c.CustomerID) + '</b>' + (c.Phone ? ' or <b>' + esc(c.Phone) + '</b>' : '') + '</span>' : '<span class="badge void">Off</span><span class="small muted">The customer can’t log in yet.</span>') +
