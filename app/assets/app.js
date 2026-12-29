@@ -542,6 +542,7 @@
       ['notStarted', 'Start date is after this month', 'They will be billed from their start month.'],
       ['inactive', 'Not active', 'Only customers with status Active are billed. Change the status on the customer if they should pay.'],
       ['noPrice', 'No price', 'Fix the package on the customer, add a price to the package, or set a custom price.'],
+      ['free', 'Free customers', 'Marked Free on their customer page, so no bill is made.'],
       ['badDate', 'Start date could not be read', 'Use the format YYYY-MM-DD (e.g. 2026-12-01) in the Customers sheet, or edit the customer in the app.']
     ];
     var body = '<div style="font-size:18px;font-weight:700">' + res.created.length + ' receipt' + (res.created.length === 1 ? '' : 's') + ' created for ' + esc(CORE.monthLabel(res.period)) + '</div>' +
@@ -635,6 +636,66 @@
     });
   }
 
+  /** Monthly figures for one customer: package list price, what they pay, what it costs you. Yearly plans count ÷ 12. */
+  function econ(c) {
+    var p = plan(c.PlanID), yearly = c.Cycle === 'Yearly';
+    var list = p ? num(yearly ? p.YearlyPrice : p.MonthlyPrice) : 0;
+    var free = CORE.isTrue(c.Free), custom = num(c.CustomPrice);
+    var pays = free ? 0 : (custom > 0 ? custom : list);
+    if (yearly) { list /= 12; pays /= 12; }
+    var cost = p ? num(p.MonthlyCost) : 0;
+    return { plan: p, list: list, pays: pays, cost: cost, free: free, custom: !free && custom > 0, diff: list - pays };
+  }
+
+  function pricingCard(active) {
+    var rows = active.map(function (c) { var e = econ(c); e.c = c; return e; });
+    var list = sum(rows, function (e) { return e.list; }), pays = sum(rows, function (e) { return e.pays; });
+    var disc = rows.filter(function (e) { return !e.free && e.diff > 0.004; }), prem = rows.filter(function (e) { return !e.free && e.diff < -0.004; });
+    var free = rows.filter(function (e) { return e.free; });
+    var discAmt = sum(disc, function (e) { return e.diff; }), premAmt = -sum(prem, function (e) { return e.diff; });
+    var freeVal = sum(free, function (e) { return e.list; }), freeCost = sum(free, function (e) { return e.cost; });
+    var hasCost = S.plans.some(function (p) { return num(p.MonthlyCost) > 0; });
+    var cost = sum(rows, function (e) { return e.cost; }), profit = pays - cost;
+    var missingCost = rows.filter(function (e) { return e.plan && !(num(e.plan.MonthlyCost) > 0); }).length;
+    var m0 = function (n) { return money(Math.round(n)); };
+    var k = function (label, value, sub, tone) { return '<div class="kpi"' + (tone ? ' style="border-color:' + tone + '"' : '') + '><div class="label">' + esc(label) + '</div><div class="value">' + value + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>'; };
+    // per package
+    var by = {};
+    rows.forEach(function (e) {
+      var key = e.plan ? e.plan.PlanID : '?';
+      var b = by[key] || (by[key] = { name: e.plan ? e.plan.Name : 'Unknown package', n: 0, list: 0, pays: 0, disc: 0, free: 0, cost: 0 });
+      b.n++; b.list += e.list; b.pays += e.pays; b.cost += e.cost; if (e.free) b.free++; else if (e.diff > 0) b.disc += e.diff;
+    });
+    var pk = Object.keys(by).map(function (x) { return by[x]; }).sort(function (a, b) { return b.pays - a.pays; });
+    var who = function (arr, fn) {
+      return arr.length ? '<div class="table-wrap"><table class="table"><tbody>' + arr.map(fn).join('') + '</tbody></table></div>' : '<div class="small muted">None.</div>';
+    };
+    disc.sort(function (a, b) { return b.diff - a.diff; });
+    return '<div class="card" style="margin-bottom:16px"><div class="row-gap" style="margin-bottom:12px"><h3 style="margin:0">Pricing &amp; costs <span class="small muted" style="font-weight:400">· per month, active customers</span></h3>' +
+      '<span class="spacer"></span>' + (hasCost ? (missingCost ? '<span class="small muted">' + missingCost + ' customers are on packages with no cost set</span>' : '') :
+        '<a class="btn sm" href="#settings" data-gopkg>Add your package costs</a>') + '</div>' +
+      '<div class="kpis" style="margin-bottom:12px">' +
+      k('At full package price', m0(list), 'if everyone paid the package price') +
+      k('Actually charged', m0(pays), m0(list - pays) + ' less than full price') +
+      k('Discounts given', m0(discAmt), disc.length + ' customers pay less' + (prem.length ? ' · ' + prem.length + ' pay ' + m0(premAmt) + ' more' : ''), '#f0c98a') +
+      k('Free customers', free.length, free.length ? 'worth ' + m0(freeVal) + (hasCost ? ' · cost you ' + m0(freeCost) : '') : 'mark a customer Free on their page', '#f2b8b2') +
+      (hasCost ? k('Your package costs', m0(cost), 'what you pay for all active lines') + k('Profit', '<span style="color:' + (profit >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + m0(profit) + '</span>', 'charged minus your costs') : '') +
+      '</div>' +
+      '<div class="table-wrap"><table class="table"><thead><tr><th>Package</th><th class="right">Customers</th><th class="right">Full price</th><th class="right">Charged</th><th class="right">Discounts</th><th class="right">Free</th>' +
+      (hasCost ? '<th class="right">Cost</th><th class="right">Profit</th>' : '') + '</tr></thead><tbody>' +
+      pk.map(function (b) {
+        return '<tr><td><b>' + esc(b.name) + '</b></td><td class="right num">' + b.n + '</td><td class="right num">' + m0(b.list) + '</td><td class="right num"><b>' + m0(b.pays) + '</b></td><td class="right num">' + (b.disc ? m0(b.disc) : '—') + '</td><td class="right num">' + (b.free || '—') + '</td>' +
+          (hasCost ? '<td class="right num">' + (b.cost ? m0(b.cost) : '—') + '</td><td class="right num" style="color:' + (b.pays - b.cost >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + (b.cost ? m0(b.pays - b.cost) : '—') + '</td>' : '') + '</tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<div class="grid2" style="margin-top:12px">' +
+      '<details><summary style="cursor:pointer;font-weight:650">Customers with a discount (' + disc.length + ')</summary>' + who(disc, function (e) {
+        return '<tr class="click" data-cust="' + esc(e.c.CustomerID) + '"><td>' + esc(e.c.FullName) + '<div class="small muted">' + esc(e.plan ? e.plan.Name : '') + ' · full ' + money(e.list) + '</div></td><td class="right num">pays ' + money(e.pays) + '<div class="small" style="color:var(--warn)">−' + money(e.diff) + '</div></td></tr>';
+      }) + '</details>' +
+      '<details><summary style="cursor:pointer;font-weight:650">Free customers (' + free.length + ')</summary>' + who(free, function (e) {
+        return '<tr class="click" data-cust="' + esc(e.c.CustomerID) + '"><td>' + esc(e.c.FullName) + '<div class="small muted">' + esc(e.plan ? e.plan.Name : '') + ' · worth ' + money(e.list) + '</div></td><td class="right num">' + (e.cost ? 'costs you ' + money(e.cost) : '<span class="muted">no cost set</span>') + '</td></tr>';
+      }) + '</details></div></div>';
+  }
+
   /* ================= dashboard ================= */
   VIEWS.dashboard = function (el) {
     var f = S.f, mk = f.dMonth || thisMonth();
@@ -649,10 +710,7 @@
     var held = R.filter(function (r) { return r.Status === 'Paid' && !settled(r); });
     var active = S.customers.filter(function (c) { return c.Status === 'Active'; });
     var newC = S.customers.filter(function (c) { return str(c.StartDate).slice(0, 7) === mk; });
-    var mrr = sum(active, function (c) {
-      var p = plan(c.PlanID), price = num(c.CustomPrice) || (p ? num(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
-      return c.Cycle === 'Yearly' ? price / 12 : price;
-    });
+    var mrr = sum(active, function (c) { return econ(c).pays; });
     var kpi = function (label, value, sub) { return '<div class="kpi"><div class="label">' + esc(label) + '</div><div class="value">' + value + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>'; };
     var notGenerated = mk === thisMonth() && !inPeriod.some(function (r) { return r.Cycle === 'Monthly'; }) && active.some(function (c) { return c.Cycle === 'Monthly'; });
 
@@ -692,6 +750,7 @@
       kpi('Cash held by workers', money(sum(held, function (r) { return r.AmountPaid; })), 'not yet handed over') +
       kpi('Customers by status', S.customers.filter(function (c) { return c.Status === 'Suspended'; }).length + ' / ' + S.customers.filter(function (c) { return c.Status === 'Cancelled'; }).length, 'suspended / cancelled') +
       '</div>' +
+      pricingCard(active) +
       '<div class="dash-grid"><div class="card"><h3>Billed vs collected — last 6 months</h3>' +
       '<div class="legend"><span><i style="background:var(--series-1)"></i>Billed</span><span><i style="background:var(--series-2)"></i>Collected</span></div>' +
       '<div class="chart" id="chart"></div></div>' +
@@ -706,6 +765,8 @@
       '<div class="card"><h3>Latest payments</h3>' + recentPayments(R, 8) + '</div></div>';
 
     $('#d-month').onchange = function (e) { f.dMonth = e.target.value || thisMonth(); render(); };
+    on(el, 'click', '[data-cust]', function (e, t) { customerDetail(t.getAttribute('data-cust')); });
+    var gp = $('[data-gopkg]'); if (gp) gp.onclick = function () { S.f.sTab = 'packages'; };
     var cl = $('[data-claimed]'); if (cl) cl.onclick = function () { S.f.rStatus = 'Claimed'; };
     var g = $('[data-gen]'); if (g) g.onclick = function () { generateDialog(mk); };
     on(el, 'click', '[data-w]', function (e, t) { S.f.cWho = t.getAttribute('data-w'); location.hash = '#collections'; });
@@ -802,7 +863,7 @@
         var p = plan(c.PlanID), price = num(c.CustomPrice) || (p ? num(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
         return '<tr class="click" data-c="' + esc(c.CustomerID) + '"><td><b>' + esc(c.FullName) + '</b><div class="small muted">' + esc(c.CustomerID + (c.Phone ? ' · ' + c.Phone : '')) + '</div></td>' +
           '<td>' + esc(c.Area) + '</td><td>' + esc(p ? p.Name : '—') + '<div class="small muted">' + esc(c.Cycle) + (num(c.CustomPrice) ? ' · custom price' : '') + '</div></td>' +
-          '<td class="right num">' + money(price) + '</td><td class="right num">' + (bal[c.CustomerID] ? '<b style="color:var(--bad)">' + money(bal[c.CustomerID]) + '</b>' : '—') + '</td><td>' + badge(c.Status) + '</td></tr>';
+          '<td class="right num">' + (function () { var e = econ(c); return e.free ? '<span class="badge void">Free</span>' : money(price) + (e.custom && e.diff > 0.004 ? '<div class="small" style="color:var(--warn)">−' + money(e.diff) + ' off</div>' : ''); })() + '</td><td class="right num">' + (bal[c.CustomerID] ? '<b style="color:var(--bad)">' + money(bal[c.CustomerID]) + '</b>' : '—') + '</td><td>' + badge(c.Status) + '</td></tr>';
       }).join('') : '<tr><td colspan="6" class="empty">No customers match. Use “New customer” to add one.</td></tr>';
     };
     draw();
@@ -873,7 +934,7 @@
       title: c.FullName, wide: true,
       body: '<div class="row-gap">' + badge(c.Status) + '<span class="muted small">' + esc(c.CustomerID) + ' · since ' + fmtDate(c.StartDate) + '</span></div>' +
         '<div class="grid2"><dl class="kv">' + kv('Phone', c.Phone) + kv('Area', c.Area) + kv('Address', c.Address) + kv('Package', p ? p.Name + (p.Speed ? ' (' + p.Speed + ')' : '') : '—') +
-        kv('Billing', c.Cycle) + kv('Price', money(price) + (num(c.CustomPrice) ? ' (custom)' : '')) + kv('Notes', c.Notes) + '</dl>' +
+        kv('Billing', c.Cycle) + kv('Price', CORE.isTrue(c.Free) ? 'Free (no bills)' + (p ? ' · package ' + money(c.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : '') : money(price) + (num(c.CustomPrice) ? ' (custom' + (p && econ(c).diff > 0.004 ? ', ' + money(econ(c).diff) + ' off' : '') + ')' : '')) + kv('Notes', c.Notes) + '</dl>' +
         '<div><div class="section-title">Configuration</div>' + (cfgKeys.length ? '<dl class="kv">' + cfgKeys.map(function (k) { return kv(k, cfg[k]); }).join('') + '</dl>' : '<div class="muted small">No configuration saved.</div>') + '</div></div>' +
         '<div class="section-title">Online account</div><div class="row-gap">' +
         (CORE.isTrue(c.PortalEnabled) ? '<span class="badge paid">On</span><span class="small">Logs in with <b>' + esc(c.CustomerID) + '</b>' + (c.Phone ? ' or <b>' + esc(c.Phone) + '</b>' : '') + '</span>' : '<span class="badge void">Off</span><span class="small muted">The customer can’t log in yet.</span>') +
@@ -936,6 +997,7 @@
         }), c.PlanID || activePlans[0].PlanID) + '</select></label>' +
         '<label class="field">Billing cycle<select name="Cycle">' + opts(['Monthly', 'Yearly'], c.Cycle) + '</select></label>' +
         '<label class="field">Custom price (optional)<input name="CustomPrice" inputmode="decimal" placeholder="Leave empty to use the package price" value="' + esc(c.CustomPrice || '') + '"></label>' +
+        '<label class="check span2"><input type="checkbox" name="Free"' + (CORE.isTrue(c.Free) ? ' checked' : '') + '> Free customer: keep the internet on but never create bills</label>' +
         '<label class="field">Start date<input name="StartDate" type="date" value="' + esc(c.StartDate || '') + '"></label>' +
         '<label class="field">Status<select name="Status">' + opts(['Active', 'Suspended', 'Cancelled'], c.Status) + '</select></label>' +
         '<div class="field" id="price-hint" style="justify-content:flex-end"></div>' +
@@ -950,8 +1012,10 @@
         var form = $('#cust-form', m);
         var hint = function () {
           var x = formData(form), p = plan(x.PlanID);
-          var pr = num(x.CustomPrice) || (p ? num(x.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0);
-          $('#price-hint', m).innerHTML = '<div class="small muted">Customer pays</div><div style="font-size:18px;font-weight:700">' + money(pr) + ' / ' + (x.Cycle === 'Yearly' ? 'year' : 'month') + '</div>';
+          var full = p ? num(x.Cycle === 'Yearly' ? p.YearlyPrice : p.MonthlyPrice) : 0, per = x.Cycle === 'Yearly' ? 'year' : 'month';
+          var pr = x.Free ? 0 : (num(x.CustomPrice) || full), off = full - pr;
+          $('#price-hint', m).innerHTML = '<div class="small muted">Customer pays</div><div style="font-size:18px;font-weight:700">' + (x.Free ? 'Free' : money(pr) + ' / ' + per) + '</div>' +
+            (off > 0.004 && full ? '<div class="small" style="color:var(--warn)">' + money(off) + ' below the package price (' + money(full) + ')</div>' : '');
         };
         form.addEventListener('input', hint); form.addEventListener('change', hint); hint();
         $('[data-close2]', m).onclick = function () { if (isNew) closeModal(); else customerDetail(c.CustomerID); };
@@ -1238,10 +1302,10 @@
       var types = {}; S.plans.forEach(function (p) { (types[p.Type || 'Other'] = types[p.Type || 'Other'] || []).push(p); });
       el.innerHTML = '<div class="toolbar"><span class="small muted">Packages are what customers subscribe to. Each can have a monthly and a yearly price.</span><span class="spacer"></span><button class="btn primary sm" data-new>' + icon('plus') + 'New package</button></div>' +
         (S.plans.length ? Object.keys(types).sort().map(function (t) {
-          return '<div class="card"><h3>' + esc(t) + '</h3><div class="table-wrap"><table class="table"><thead><tr><th>Package</th><th>Speed</th><th class="right">Monthly</th><th class="right">Yearly</th><th class="right">Customers</th><th>Status</th></tr></thead><tbody>' +
+          return '<div class="card"><h3>' + esc(t) + '</h3><div class="table-wrap"><table class="table"><thead><tr><th>Package</th><th>Speed</th><th class="right">Monthly</th><th class="right">Yearly</th><th class="right">Your cost</th><th class="right">Customers</th><th>Status</th></tr></thead><tbody>' +
             types[t].map(function (p) {
               var act2 = CORE.isTrue(p.Active) || str(p.Active) === '';
-              return '<tr class="click" data-p="' + esc(p.PlanID) + '"><td><b>' + esc(p.Name) + '</b><div class="small muted">' + esc(p.PlanID + (p.Description ? ' · ' + p.Description : '')) + '</div></td><td>' + esc(p.Speed) + '</td><td class="right num">' + (num(p.MonthlyPrice) ? money(p.MonthlyPrice) : '—') + '</td><td class="right num">' + (num(p.YearlyPrice) ? money(p.YearlyPrice) : '—') + '</td><td class="right num">' + (counts[p.PlanID] || 0) + '</td><td>' + badge(act2 ? 'Active' : 'Inactive') + '</td></tr>';
+              return '<tr class="click" data-p="' + esc(p.PlanID) + '"><td><b>' + esc(p.Name) + '</b><div class="small muted">' + esc(p.PlanID + (p.Description ? ' · ' + p.Description : '')) + '</div></td><td>' + esc(p.Speed) + '</td><td class="right num">' + (num(p.MonthlyPrice) ? money(p.MonthlyPrice) : '—') + '</td><td class="right num">' + (num(p.YearlyPrice) ? money(p.YearlyPrice) : '—') + '</td><td class="right num">' + (num(p.MonthlyCost) ? money(p.MonthlyCost) : '<span class="muted">—</span>') + '</td><td class="right num">' + (counts[p.PlanID] || 0) + '</td><td>' + badge(act2 ? 'Active' : 'Inactive') + '</td></tr>';
             }).join('') + '</tbody></table></div></div>';
         }).join('') : '<div class="card empty">No packages yet. Add your first one.</div>');
       $('[data-new]').onclick = function () { planForm(null); };
@@ -1271,6 +1335,7 @@
         '<label class="field">Description<input name="Description" value="' + esc(p.Description || '') + '" placeholder="e.g. Unlimited, static IP"></label>' +
         '<label class="field">Monthly price<input name="MonthlyPrice" inputmode="decimal" value="' + esc(p.MonthlyPrice || '') + '"></label>' +
         '<label class="field">Yearly price<input name="YearlyPrice" inputmode="decimal" value="' + esc(p.YearlyPrice || '') + '"></label>' +
+        '<label class="field span2">Your cost per month (what you pay for this line)<input name="MonthlyCost" inputmode="decimal" placeholder="e.g. 12" value="' + esc(p.MonthlyCost || '') + '"><span class="small muted">Only admins see this. Used for profit and for what free customers cost you.</span></label>' +
         '<label class="check span2"><input type="checkbox" name="Active"' + (CORE.isTrue(p.Active) || str(p.Active) === '' ? ' checked' : '') + '> Available for new customers</label></form>',
       footer: (isNew ? '' : '<button class="btn danger sm" data-del>Delete</button><span class="spacer"></span>') + '<button class="btn" data-close2>Cancel</button><button class="btn primary" data-ok>Save</button>',
       mount: function (m) {

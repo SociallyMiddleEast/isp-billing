@@ -14,9 +14,9 @@ var CORE = (function () {
 
   var SCHEMA = {
     Users: ['Username', 'Password', 'Role', 'FullName', 'Phone', 'Areas', 'Active'],
-    Plans: ['PlanID', 'Name', 'Type', 'Speed', 'MonthlyPrice', 'YearlyPrice', 'Description', 'Active'],
+    Plans: ['PlanID', 'Name', 'Type', 'Speed', 'MonthlyPrice', 'YearlyPrice', 'Description', 'Active', 'MonthlyCost'],
     Customers: ['CustomerID', 'FullName', 'Phone', 'Area', 'Address', 'PlanID', 'Cycle', 'CustomPrice',
-      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt', 'PortalEnabled', 'PortalPassword'],
+      'StartDate', 'Status', 'Config', 'Notes', 'CreatedAt', 'PortalEnabled', 'PortalPassword', 'Free'],
     Receipts: ['ReceiptID', 'CustomerID', 'CustomerName', 'Phone', 'Area', 'PlanName', 'Cycle', 'PeriodKey',
       'PeriodLabel', 'PeriodStart', 'PeriodEnd', 'Amount', 'Status', 'CreatedAt', 'PaidAt', 'CollectedBy',
       'CollectedByName', 'AmountPaid', 'Method', 'PaymentNotes', 'Settled', 'SettledAt', 'SettledBy',
@@ -25,7 +25,7 @@ var CORE = (function () {
     Log: ['Timestamp', 'User', 'Action', 'Details']
   };
   var KEYS = { Users: 'Username', Plans: 'PlanID', Customers: 'CustomerID', Receipts: 'ReceiptID', Settings: 'Key' };
-  var NUMERIC = ['MonthlyPrice', 'YearlyPrice', 'CustomPrice', 'Amount', 'AmountPaid'];
+  var NUMERIC = ['MonthlyPrice', 'YearlyPrice', 'CustomPrice', 'Amount', 'AmountPaid', 'MonthlyCost'];
 
   var DEFAULT_SETTINGS = {
     CompanyName: 'My Internet Provider',
@@ -109,7 +109,7 @@ var CORE = (function () {
   }
   function normCustomer(c) {
     var o = {}, k; for (k in c) o[k] = c[k];
-    o.Status = normStatus(c.Status); o.Cycle = normCycle(c.Cycle);
+    o.Status = normStatus(c.Status); o.Cycle = normCycle(c.Cycle); o.Free = isTrue(c.Free) ? 'TRUE' : '';
     var dk = normDate(c.StartDate); if (dk) o.StartDate = dk;
     return o;
   }
@@ -369,7 +369,8 @@ var CORE = (function () {
     if (!str(x.Name)) throw fail('Package name is required.');
     var plan = { Name: str(x.Name), Type: str(x.Type), Speed: str(x.Speed),
       MonthlyPrice: round2(num(x.MonthlyPrice)), YearlyPrice: round2(num(x.YearlyPrice)),
-      Description: str(x.Description), Active: activeFlag(x.Active) ? 'TRUE' : 'FALSE' };
+      Description: str(x.Description), Active: activeFlag(x.Active) ? 'TRUE' : 'FALSE',
+      MonthlyCost: str(x.MonthlyCost) === '' ? '' : round2(num(x.MonthlyCost)) };
     if (plan.MonthlyPrice <= 0 && plan.YearlyPrice <= 0) throw fail('Set a monthly or a yearly price.');
     var rows = env.all('Plans');
     if (str(x.PlanID) && rows.some(function (r) { return str(r.PlanID) === str(x.PlanID); })) {
@@ -398,7 +399,8 @@ var CORE = (function () {
     var plan = plans.filter(function (pl) { return str(pl.PlanID) === str(x.PlanID); })[0];
     if (!plan) throw fail('Choose a package.');
     var cycle = x.Cycle === 'Yearly' ? 'Yearly' : 'Monthly';
-    if (num(x.CustomPrice) <= 0 && num(cycle === 'Yearly' ? plan.YearlyPrice : plan.MonthlyPrice) <= 0) {
+    var free = isTrue(x.Free);
+    if (!free && num(x.CustomPrice) <= 0 && num(cycle === 'Yearly' ? plan.YearlyPrice : plan.MonthlyPrice) <= 0) {
       throw fail('Package "' + plan.Name + '" has no ' + cycle.toLowerCase() + ' price. Set a custom price.');
     }
     var start = str(x.StartDate) || dateKey(env.now());
@@ -408,7 +410,7 @@ var CORE = (function () {
       PlanID: str(plan.PlanID), Cycle: cycle, CustomPrice: num(x.CustomPrice) > 0 ? round2(num(x.CustomPrice)) : '',
       StartDate: start, Status: ['Active', 'Suspended', 'Cancelled'].indexOf(x.Status) >= 0 ? x.Status : 'Active',
       Config: typeof x.Config === 'object' ? JSON.stringify(x.Config || {}) : str(x.Config),
-      Notes: str(x.Notes)
+      Notes: str(x.Notes), Free: free ? 'TRUE' : ''
     };
     var rows = env.all('Customers'), receipt = null, isNew = true;
     if (str(x.CustomerID) && rows.some(function (r) { return str(r.CustomerID) === str(x.CustomerID); })) {
@@ -419,7 +421,7 @@ var CORE = (function () {
       c.CreatedAt = env.now().toISOString();
       env.insertMany('Customers', [c]);
     }
-    if (isNew && p.createReceipt && c.Status === 'Active') {
+    if (isNew && p.createReceipt && c.Status === 'Active' && !free) {
       var startMonth = start.slice(0, 7), nowMonth = monthKey(env.now());
       var first = cycle === 'Yearly' ? startMonth : (startMonth > nowMonth ? startMonth : nowMonth);
       receipt = buildReceipt(c, plan, periodFor(cycle, first),
@@ -449,10 +451,11 @@ var CORE = (function () {
     var existing = {}, receipts = env.all('Receipts');
     receipts.forEach(function (r) { existing[lc(r.CustomerID) + '|' + str(r.PeriodKey)] = true; });
     var newId = nextId(receipts, 'ReceiptID', 'R', 6), created = [];
-    var why = { already: [], inactive: [], notStarted: [], yearlyOtherMonth: [], noPrice: [], badDate: [] };
+    var why = { already: [], inactive: [], notStarted: [], yearlyOtherMonth: [], noPrice: [], badDate: [], free: [] };
     env.all('Customers').forEach(function (raw) {
       var c = normCustomer(raw), name = str(c.FullName) || str(c.CustomerID);
       if (c.Status !== 'Active') { why.inactive.push(name + ' (' + (str(raw.Status) || 'no status') + ')'); return; }
+      if (c.Free === 'TRUE') { why.free.push(name); return; }
       var start = normDate(raw.StartDate);
       if (start === null) { why.badDate.push(name + ' (“' + str(raw.StartDate) + '”)'); return; }
       var startMonth = start ? start.slice(0, 7) : '';
@@ -672,7 +675,7 @@ var CORE = (function () {
   }
 
   return {
-    VERSION: '2026-12-26',
+    VERSION: '2026-12-29',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
