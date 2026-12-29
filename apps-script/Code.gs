@@ -183,9 +183,37 @@ function radiusQuota_(username) {
   var hit = cache.get(key); if (hit) return JSON.parse(hit);
   var j = radiusGet_(radiusConf_(), '/api/user/quota/?username=' + encodeURIComponent(username));
   var b = j.body || j, pick = function (a) { return (a || []).map(function (x) { return { date: String(x.date || ''), quota: Number(x.quota) || 0, free: Number(x.freequota) || 0, peak: Number(x.peak_quota) || 0 }; }); };
-  var out = { daily: pick(b.dailyquota), monthly: pick(b.monthlyquota) };
+  var out = { daily: pick(b.dailyquota), monthly: pick(b.monthlyquota), hourly: pick(b.hourlyquota) };
   var txt = JSON.stringify(out); if (txt.length < 90000) cache.put(key, txt, 600);
   return out;
+}
+
+/** Read-only pieces of one line's page on the reseller panel (staff only). Passwords are always removed. */
+function radiusPart_(part, username) {
+  var u = encodeURIComponent(username);
+  var paths = {
+    overview: '/api/user/overview/?username=' + u,
+    info: '/api/user/?username=' + u,
+    quota: '/api/user/quota/?username=' + u,
+    invoices: '/api/user/invoices/?username=' + u + '&pageIndex=1&pageSize=50',
+    refills: '/api/user/refills?username=' + u + '&pageIndex=1&pageSize=50',
+    graph: '/api/user/graph/?username=' + u
+  };
+  if (!paths[part]) throw new Error('Unknown section.');
+  var j = radiusGet_(radiusConf_(), paths[part]);
+  var b = j.body !== undefined ? j.body : j;
+  if (part === 'info' && b && b.info) {               // turn ids into names, keep only the subscriber's details
+    var info = b.info, name = function (list, id) { var x = (list || []).filter(function (o) { return String(o.id) === String(id) || String(o.value) === String(id); })[0]; return x ? (x.name || x.label || x.servicename || x.text || id) : id; };
+    info.service_name = name(b.services, info.service); info.switch_name = name(b.switches, info['switch']);
+    b = info;
+  }
+  return stripSecrets_(b, 0);
+}
+function stripSecrets_(o, d) {
+  if (d > 6 || o === null || typeof o !== 'object') return o;
+  if (Array.isArray(o)) return o.map(function (x) { return stripSecrets_(x, d + 1); });
+  var r = {}; Object.keys(o).forEach(function (k) { if (!/pass|secret|token|pin/i.test(k)) r[k] = stripSecrets_(o[k], d + 1); });
+  return r;
 }
 
 /* ------------------------------------------------------------------ */
@@ -326,6 +354,7 @@ function SheetEnv_() {
     tz: tz,
     radiusUsers: function () { return radiusUsers_(); },
     radiusQuota: function (u) { return radiusQuota_(u); },
+    radiusPart: function (part, u) { return radiusPart_(part, u); },
     replaceAll: function (table, objs) {
       var t = open(table), sh = t.sh, schema = CORE.SCHEMA[table];
       var last = sh.getLastRow();

@@ -273,7 +273,7 @@ var CORE = (function () {
     return {
       customer: { CustomerID: c.CustomerID, FullName: c.FullName, Phone: c.Phone, Area: c.Area, Address: c.Address, Status: c.Status,
         Cycle: c.Cycle, StartDate: c.StartDate, PlanName: plan ? plan.Name : '', Speed: plan ? plan.Speed : '', Price: round2(priceFor(c, plan)) },
-      receipts: receipts, settings: settings, usage: lineFor(env, findCustomer(env, c.CustomerID) || c)
+      receipts: receipts, settings: settings, usage: customerUsage(env, findCustomer(env, c.CustomerID) || c)
     };
   }
   function customerClaim(env, p, c) {
@@ -680,8 +680,8 @@ var CORE = (function () {
         Reseller: str(r.resellername), UpdatedAt: stamp, Created: str(r.created_datetime), IP: str(r.ip), MAC: str(r.macaddr) };
     });
     env.replaceAll('Lines', lines);
-    // daily usage history: one row per line per day (latest reading of the day wins), kept ~120 days
-    var cutoff = addDays(day, -120), keep = {}, order = [];
+    // daily usage history: one row per line per day (latest reading wins); only the current month is kept
+    var cutoff = day.slice(0, 7) + '-01', keep = {}, order = [];
     env.all('Usage').forEach(function (u) { if (str(u.Date) >= cutoff) { keep[str(u.Key)] = u; order.push(str(u.Key)); } });
     lines.forEach(function (l) {
       var k = day + '|' + l.Username;
@@ -720,6 +720,15 @@ var CORE = (function () {
     return saveCustomer(env, { customer: { FullName: l.Name || l.Username, Phone: l.Phone, Area: l.Address, Address: '', PlanID: plan.PlanID,
       Cycle: 'Monthly', Status: 'Active', StartDate: todayKey(env), RadiusUser: l.Username } }, user);
   }
+  /** What the customer sees: this month only, and nothing about renewal or expiry. */
+  function customerUsage(env, c) {
+    var l = lineFor(env, c); if (!l) return null;
+    var month = todayKey(env).slice(0, 7), sp = l.split;
+    return { Status: l.Status, TodayGB: l.TodayGB, LimitGB: l.LimitGB, UpdatedAt: l.UpdatedAt, Month: month, Today: todayKey(env),
+      history: (l.history || []).filter(function (h) { return str(h.Date).slice(0, 7) === month; }),
+      split: sp ? { daily: (sp.daily || []).filter(function (d) { return d.Date.slice(0, 7) === month; }),
+        month: (sp.monthly || []).filter(function (m) { return m.Month === month; })[0] || null, hourly: sp.hourly || [] } : null };
+  }
   function lineFor(env, c) {
     var u = lc(c.RadiusUser); if (!u) return null;
     var l = env.all('Lines').filter(function (x) { return lc(x.Username) === u; })[0];
@@ -733,7 +742,8 @@ var CORE = (function () {
         var q = env.radiusQuota(l.Username), r2 = function (n) { return Math.round(num(n) * 100) / 100; };
         split = {
           daily: (q.daily || []).slice(-31).map(function (d) { return { Date: str(d.date).slice(0, 10), GB: r2(d.quota), FreeGB: r2(d.free), PeakGB: r2(d.peak) }; }),
-          monthly: (q.monthly || []).slice(-12).map(function (d) { return { Month: str(d.date).slice(0, 7), GB: r2(d.quota), FreeGB: r2(d.free), PeakGB: r2(d.peak) }; })
+          monthly: (q.monthly || []).slice(-12).map(function (d) { return { Month: str(d.date).slice(0, 7), GB: r2(d.quota), FreeGB: r2(d.free), PeakGB: r2(d.peak) }; }),
+          hourly: (q.hourly || []).map(function (d) { return { Hour: str(d.date).slice(11, 13), GB: r2(d.quota), FreeGB: r2(d.free) }; })
         };
       } catch (e) { split = null; }
     }
@@ -765,6 +775,12 @@ var CORE = (function () {
     radiusLines: { fn: radiusLines, admin: true },
     radiusLink: { fn: radiusLink, write: true, admin: true },
     radiusAdd: { fn: radiusAdd, write: true, admin: true },
+    lineDetail: { fn: function (env, p) {
+      if (typeof env.radiusPart !== 'function') throw fail('This needs the latest Code.gs in Apps Script.');
+      var u = str(p.Username); if (!u) throw fail('No line.');
+      if (!env.all('Lines').some(function (l) { return lc(l.Username) === lc(u); })) throw fail('Line not found. Sync first.');
+      return env.radiusPart(str(p.part), u);
+    }, admin: true },
     lineInfo: { fn: function (env, p) { var c = findCustomer(env, p.CustomerID); if (!c) throw fail('Customer not found.'); return lineFor(env, c); }, admin: true }
   };
 
@@ -807,7 +823,7 @@ var CORE = (function () {
   }
 
   return {
-    VERSION: '2026-12-29d',
+    VERSION: '2026-12-29e',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, radiusSync: radiusSync, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,

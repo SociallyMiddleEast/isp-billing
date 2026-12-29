@@ -76,7 +76,10 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
 .usage .bars i{display:block;width:100%;background:var(--teal,#0f8f86);border-radius:4px 4px 0 0}.usage .bars span.today i{background:var(--night,#0d2a45)}
 .usage .ax{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2)}
 .uchart{position:relative;margin-top:6px}.uchart .g{display:flex;align-items:flex-end;gap:4px;height:140px;border-bottom:1px solid var(--line)}
-.uchart .d{flex:1;display:flex;align-items:flex-end;gap:2px;height:100%;min-width:6px;cursor:default;border-radius:4px}.uchart .d:hover{background:#f2f3fa}
+.uchart .d{flex:1;display:flex;align-items:flex-end;gap:2px;height:100%;min-width:6px;cursor:pointer;border-radius:4px;border:0;background:none;padding:0}.uchart .d:hover{background:#f2f3fa}.uchart .d.sel{background:#e9e8fd;outline:2px solid #5b54f0;outline-offset:1px}
+.dayp{margin-top:14px;display:grid;gap:10px}.dayp label{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px}.dayp input{width:auto;min-height:40px}
+.dayc{background:var(--bg);border-radius:14px;padding:12px 14px}.row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}.row3 span{display:block;font-size:12px;color:var(--ink2)}.row3 b{font-variant-numeric:tabular-nums}
+.hrs{display:flex;align-items:flex-end;gap:2px;height:70px;margin-top:4px}.hrs span{flex:1;display:flex;align-items:flex-end;gap:1px;height:100%}.hrs i{flex:1;border-radius:2px 2px 0 0;min-height:1px}.hrs i.r{background:#5b54f0}.hrs i.f{background:#1fa774}
 .uchart .d i{flex:1;display:block;border-radius:4px 4px 0 0;min-height:2px}.uchart .d i.r{background:#5b54f0}.uchart .d i.f{background:#1fa774}
 .uchart .tip{position:absolute;top:-6px;transform:translate(-50%,-100%);background:#1a1d2e;color:#fff;font-size:12.5px;padding:6px 9px;border-radius:8px;white-space:nowrap;pointer-events:none;display:none;z-index:2}
 .ulegend{display:flex;gap:14px;font-size:13px;color:var(--ink2);margin-top:10px;flex-wrap:wrap}.ulegend span{display:inline-flex;align-items:center;gap:6px}.ulegend i{width:10px;height:10px;border-radius:3px;display:inline-block}
@@ -171,47 +174,50 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
     const m = String(exp || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/); if (!m) return null;
     return Math.ceil((new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) - new Date()) / 86400000);
   }
-  let uMode = 'daily';
-  function splitBlock(sp) {
-    const mon = (sp.monthly || [])[(sp.monthly || []).length - 1] || null;
-    const tiles = mon ? '<div class="utiles"><div><b>' + gbt(mon.GB + mon.FreeGB) + '</b><span>Total this month</span></div><div><b style="color:#5b54f0">' + gbt(mon.GB) + '</b><span>Internet &amp; apps</span></div><div><b style="color:#1a8a62">' + gbt(mon.FreeGB) + '</b><span>Streaming (free)</span></div></div>' : '';
-    return tiles + '<div class="utabs" role="tablist"><button data-um="daily" class="' + (uMode === 'daily' ? 'on' : '') + '">Daily</button><button data-um="monthly" class="' + (uMode === 'monthly' ? 'on' : '') + '">Monthly</button></div>' +
-      '<div class="uchart" id="uchart"></div><div class="ulegend"><span><i style="background:#5b54f0"></i>Internet &amp; apps (counts toward your limit)</span><span><i style="background:#1fa774"></i>Streaming: Netflix, Shahid, Cablevision (free)</span></div>';
-  }
-  function drawSplit(sp) {
-    const el = document.getElementById('uchart'); if (!el) return;
-    const rows = uMode === 'monthly' ? (sp.monthly || []).map(x => ({ k: x.Month, label: new Date(x.Month + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }), r: x.GB, f: x.FreeGB }))
-      : (sp.daily || []).slice(window.innerWidth < 560 ? -14 : -30).map(x => ({ k: x.Date, label: fdate(x.Date), r: x.GB, f: x.FreeGB }));
-    if (!rows.length) { el.innerHTML = '<div class="muted small">No usage yet.</div>'; return; }
-    const max = Math.max(0.01, ...rows.map(x => Math.max(x.r, x.f)));
-    el.innerHTML = '<div class="g">' + rows.map((x, i) => '<div class="d" data-i="' + i + '" tabindex="0" aria-label="' + esc(x.label + ': ' + gbt(x.r) + ' internet, ' + gbt(x.f) + ' streaming') + '"><i class="r" style="height:' + (x.r / max * 100) + '%"></i><i class="f" style="height:' + (x.f / max * 100) + '%"></i></div>').join('') + '</div>' +
-      '<div class="ax"><span>' + esc(rows[0].label) + '</span><span>' + esc(rows[rows.length - 1].label) + '</span></div><div class="tip"></div>';
-    const tip = el.querySelector('.tip');
-    const show = d => { const x = rows[+d.dataset.i]; tip.innerHTML = '<b>' + esc(x.label) + '</b><br>Internet &amp; apps: ' + gbt(x.r) + '<br>Streaming: ' + gbt(x.f); tip.style.display = 'block';
-      const box = el.getBoundingClientRect(), b = d.getBoundingClientRect(); let left = b.left - box.left + b.width / 2; left = Math.max(70, Math.min(box.width - 70, left)); tip.style.left = left + 'px'; };
-    el.querySelectorAll('.d').forEach(d => { d.onmouseenter = () => show(d); d.onfocus = () => show(d); d.onclick = () => show(d); d.onmouseleave = () => tip.style.display = 'none'; d.onblur = () => tip.style.display = 'none'; });
-  }
+  let uSel = null;
   function drawUsage(u) {
     const box = $('#useCard');
-    if (!u) { box.innerHTML = '<h2>Your internet</h2><div class="muted">Your line details will show here soon.</div>'; return; }
+    if (!u) { box.innerHTML = '<h2>Your internet</h2><div class="muted">Your usage will show here soon.</div>'; return; }
     const cls = { Online: 'on', Expired: 'exp', Limited: 'lim' }[u.Status] || 'off';
-    const label = { Online: 'Connected', Offline: 'Not connected right now', Expired: 'Expired', Limited: 'Speed limited', Inactive: 'Inactive', Cancelled: 'Cancelled' }[u.Status] || u.Status;
-    const n = daysTo(u.Expires), pct = u.LimitGB ? Math.min(100, u.TodayGB / u.LimitGB * 100) : 0;
-    const h = (u.history || []).slice(-30), max = Math.max(0.01, ...h.map(x => Number(x.GB) || 0));
-    const today = new Date().toISOString().slice(0, 10);
+    const label = { Online: 'Connected', Offline: 'Not connected right now', Expired: 'Not active', Limited: 'Speed limited', Inactive: 'Inactive', Cancelled: 'Cancelled' }[u.Status] || u.Status;
+    const pct = u.LimitGB ? Math.min(100, u.TodayGB / u.LimitGB * 100) : 0;
+    // this month's days: from the live split when available, else from the stored daily totals
+    const days = (u.split && u.split.daily && u.split.daily.length) ? u.split.daily.map(d => ({ Date: d.Date, r: +d.GB || 0, f: +d.FreeGB || 0 }))
+      : (u.history || []).map(h => ({ Date: h.Date, r: +h.GB || 0, f: 0 }));
+    const hasSplit = !!(u.split && u.split.daily && u.split.daily.length);
+    const m = u.split && u.split.month ? u.split.month : { GB: days.reduce((a, d) => a + d.r, 0), FreeGB: days.reduce((a, d) => a + d.f, 0) };
+    const monthName = new Date((u.Month || new Date().toISOString().slice(0, 7)) + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    if (!uSel || !days.some(d => d.Date === uSel)) uSel = days.length ? days[days.length - 1].Date : null;
+    const first = (u.Month || '') + '-01', last = days.length ? days[days.length - 1].Date : (u.Today || '');
     box.innerHTML = '<h2>Your internet</h2><div class="lstat ' + cls + '">' + esc(label) + '</div>' +
-      '<dl class="kv"><dt>Used today</dt><dd>' + gbt(u.TodayGB) + (u.LimitGB ? ' of ' + u.LimitGB + ' GB' : '') + '</dd>' +
-      '<dt>Renews</dt><dd>' + (u.Expires ? fdate(String(u.Expires).slice(0, 10)) + (n === null ? '' : n < 0 ? ' · expired' : n === 0 ? ' · today' : ' · in ' + n + ' day' + (n > 1 ? 's' : '')) : '–') + '</dd></dl>' +
+      '<dl class="kv"><dt>Used today</dt><dd>' + gbt(u.TodayGB) + (u.LimitGB ? ' of ' + u.LimitGB + ' GB' : '') + '</dd></dl>' +
       (u.LimitGB ? '<div class="meter' + (pct >= 80 ? ' hi' : '') + '" role="img" aria-label="' + Math.round(pct) + '% of today’s limit used"><i style="width:' + Math.max(2, pct) + '%"></i></div>' : '') +
-      (u.split && (u.split.daily || []).length ? splitBlock(u.split) :
-      h.length ? '<div class="small muted" style="margin-top:14px">Daily usage, last ' + h.length + ' day' + (h.length > 1 ? 's' : '') + '</div><div class="bars">' +
-        h.map(x => '<span' + (x.Date === today ? ' class="today"' : '') + ' title="' + esc(fdate(x.Date) + ': ' + gbt(x.GB)) + '"><i style="height:' + Math.max(3, (Number(x.GB) || 0) / max * 100) + '%"></i></span>').join('') +
-        '</div><div class="ax"><span>' + fdate(h[0].Date) + '</span><span>' + fdate(h[h.length - 1].Date) + '</span></div>' : '') +
+      '<div class="small muted" style="margin-top:14px">' + esc(monthName) + '</div>' +
+      (hasSplit ? '<div class="utiles"><div><b>' + gbt(m.GB + m.FreeGB) + '</b><span>Total this month</span></div><div><b style="color:#5b54f0">' + gbt(m.GB) + '</b><span>Internet &amp; apps</span></div><div><b style="color:#1a8a62">' + gbt(m.FreeGB) + '</b><span>Streaming (free)</span></div></div>'
+        : '<div class="utiles" style="grid-template-columns:1fr"><div><b>' + gbt(m.GB) + '</b><span>Used this month</span></div></div>') +
+      (days.length ? '<div class="uchart" id="uchart"></div>' +
+        (hasSplit ? '<div class="ulegend"><span><i style="background:#5b54f0"></i>Internet &amp; apps (counts toward your limit)</span><span><i style="background:#1fa774"></i>Streaming: Netflix, Shahid, Cablevision (free)</span></div>' : '') +
+        '<div class="dayp"><label>See a day <input type="date" id="uday" min="' + esc(first) + '" max="' + esc(last) + '" value="' + esc(uSel || '') + '"></label><div id="udayInfo"></div></div>'
+        : '<div class="muted small" style="margin-top:8px">No usage yet this month.</div>') +
       (u.UpdatedAt ? '<div class="small muted" style="margin-top:8px">Updated ' + fdate(u.UpdatedAt) + ' ' + new Date(u.UpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</div>' : '');
-    if (u.split) {
-      drawSplit(u.split);
-      box.querySelectorAll('[data-um]').forEach(b => b.onclick = () => { uMode = b.dataset.um; box.querySelectorAll('[data-um]').forEach(x => x.classList.toggle('on', x === b)); drawSplit(u.split); });
-    }
+    if (!days.length) return;
+    const el = $('#uchart'), max = Math.max(0.01, ...days.map(d => Math.max(d.r, d.f)));
+    el.innerHTML = '<div class="g">' + days.map((d, i) => '<button type="button" class="d' + (d.Date === uSel ? ' sel' : '') + '" data-day="' + d.Date + '" aria-label="' + esc(fdate(d.Date)) + '"><i class="r" style="height:' + (d.r / max * 100) + '%"></i>' + (hasSplit ? '<i class="f" style="height:' + (d.f / max * 100) + '%"></i>' : '') + '</button>').join('') + '</div>' +
+      '<div class="ax"><span>' + fdate(days[0].Date) + '</span><span>' + fdate(days[days.length - 1].Date) + '</span></div>';
+    const pick = date => {
+      uSel = date; const d = days.find(x => x.Date === date);
+      el.querySelectorAll('.d').forEach(b => b.classList.toggle('sel', b.dataset.day === date));
+      $('#uday').value = date;
+      const isToday = date === u.Today, hrs = isToday && u.split && u.split.hourly ? u.split.hourly : [];
+      const hmax = Math.max(0.01, ...hrs.map(h => Math.max(+h.GB || 0, +h.FreeGB || 0)));
+      $('#udayInfo').innerHTML = d ? '<div class="dayc"><b>' + esc(fdate(date)) + (isToday ? ' · today' : '') + '</b>' +
+        '<div class="row3"><div><span>Total</span><b>' + gbt(d.r + d.f) + '</b></div>' + (hasSplit ? '<div><span>Internet &amp; apps</span><b style="color:#5b54f0">' + gbt(d.r) + '</b></div><div><span>Streaming</span><b style="color:#1a8a62">' + gbt(d.f) + '</b></div>' : '') + '</div>' +
+        (hrs.length ? '<div class="small muted" style="margin-top:10px">By hour</div><div class="hrs">' + hrs.map(h => '<span title="' + esc(h.Hour + ':00 · ' + gbt(h.GB) + ' + ' + gbt(h.FreeGB) + ' streaming') + '"><i class="r" style="height:' + ((+h.GB || 0) / hmax * 100) + '%"></i><i class="f" style="height:' + ((+h.FreeGB || 0) / hmax * 100) + '%"></i></span>').join('') + '</div><div class="ax"><span>' + esc(hrs[0].Hour) + ':00</span><span>' + esc(hrs[hrs.length - 1].Hour) + ':00</span></div>' : '') +
+        '</div>' : '<div class="muted small">No usage recorded that day.</div>';
+    };
+    el.querySelectorAll('.d').forEach(b => b.onclick = () => pick(b.dataset.day));
+    $('#uday').onchange = e => { if (e.target.value) pick(e.target.value); };
+    if (uSel) pick(uSel);
   }
 
   function draw() {
