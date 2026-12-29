@@ -28,6 +28,11 @@
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
     wa: '<path d="M3 21l1.65-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 0 1-2-2l.8-1-1-2z"/>',
     bt: '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    trend: '<path d="m3 17 6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
+    tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v9H5v-9"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
+    alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>'
   };
   function icon(n) {
@@ -174,12 +179,12 @@
   /* ================= shell & routing ================= */
   var NAV = {
     admin: [
-      { id: 'dashboard', label: 'Dashboard', icon: 'dash' },
-      { id: 'receipts', label: 'Receipts', icon: 'receipt' },
-      { id: 'customers', label: 'Customers', icon: 'users' },
-      { id: 'collections', label: 'Collections', icon: 'wallet' },
-      { id: 'lines', label: 'Lines', icon: 'wifi' },
-      { id: 'settings', label: 'Settings', icon: 'gear' }
+      { id: 'dashboard', label: 'Dashboard', icon: 'dash', group: 'Overview' },
+      { id: 'customers', label: 'Customers', icon: 'users', group: 'Subscribers' },
+      { id: 'lines', label: 'Lines', icon: 'wifi', group: 'Subscribers' },
+      { id: 'receipts', label: 'Receipts', icon: 'receipt', group: 'Sales & money' },
+      { id: 'collections', label: 'Collections', icon: 'wallet', group: 'Sales & money' },
+      { id: 'settings', label: 'Settings', icon: 'gear', group: 'System' }
     ],
     worker: [
       { id: 'receipts', label: 'Receipts', icon: 'receipt' },
@@ -193,17 +198,39 @@
     var ok = items.some(function (i) { return i.id === h; }) || h === 'account';
     return ok ? h : items[0].id;
   }
+  var KPI_ICONS = [
+    [/online|line/i, 'wifi', 'sky'], [/expir/i, 'clock', 'amber'], [/customer|status/i, 'users', 'indigo'],
+    [/profit|recurring/i, 'trend', 'green'], [/discount/i, 'tag', 'amber'], [/free/i, 'gift', 'rose'],
+    [/outstanding|held|owed/i, 'alert', 'rose'], [/rate/i, 'check', 'green'], [/cost/i, 'receipt', 'violet'],
+    [/cash|collected|charged|paid/i, 'wallet', 'green'], [/billed|price|amount|receipt/i, 'receipt', 'indigo']
+  ];
+  function decorateKpis(root) {
+    $$('.kpi', root).forEach(function (k) {
+      if (k.querySelector('.kpi-ic')) return;
+      var label = (k.querySelector('.label') || {}).textContent || '';
+      var hit = KPI_ICONS.filter(function (x) { return x[0].test(label); })[0] || [null, 'dash', 'indigo'];
+      var ic = document.createElement('div'); ic.className = 'kpi-ic ' + hit[2]; ic.innerHTML = icon(hit[1]);
+      k.insertBefore(ic, k.firstChild); k.classList.add('has-ic');
+    });
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(function (ms) { ms.forEach(function (m) { if (m.addedNodes.length) decorateKpis(document); }); })
+      .observe(document.documentElement, { childList: true, subtree: true });
+  }
   function render() {
     if (!S.user) return renderLogin();
     var r = route(), items = NAV[S.user.Role];
-    var navHtml = function () {
+    var navHtml = function (grouped) {
+      var last = '';
       return items.map(function (i) {
-        return '<a class="nav-item' + (i.id === r ? ' active' : '') + '" href="#' + i.id + '">' + icon(i.icon) + '<span>' + esc(i.label) + '</span></a>';
+        var head = grouped && i.group && i.group !== last ? '<div class="nav-group">' + esc(i.group) + '</div>' : '';
+        if (i.group) last = i.group;
+        return head + '<a class="nav-item' + (i.id === r ? ' active' : '') + '" href="#' + i.id + '">' + icon(i.icon) + '<span>' + esc(i.label) + '</span></a>';
       }).join('');
     };
     $('#app').innerHTML =
       '<div class="shell"><aside class="side"><div class="brand"><div class="logo">' + icon('wifi') + '</div><span>' + esc(S.settings.CompanyName) + '</span></div>' +
-      '<nav>' + navHtml() + (isAdmin() ? '<a class="nav-item' + (r === 'account' ? ' active' : '') + '" href="#account">' + icon('user') + '<span>My account</span></a>' : '') + '</nav>' +
+      '<nav>' + navHtml(true) + (isAdmin() ? '<a class="nav-item' + (r === 'account' ? ' active' : '') + '" href="#account">' + icon('user') + '<span>My account</span></a>' : '') + '</nav>' +
       '<div class="me"><b>' + esc(S.user.FullName) + '</b>' + (isAdmin() ? 'Administrator' : 'Worker') +
       '<div style="margin-top:8px"><button class="btn sm ghost" data-logout style="color:#dbe7f3;padding-left:0">' + icon('out') + 'Sign out</button></div></div></aside>' +
       '<div class="main">' + 
