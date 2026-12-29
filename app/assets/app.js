@@ -934,11 +934,11 @@
       mount: function (m) {
         var body = $('#ld-body', m);
         var load = function (part) { if (cache[part]) return Promise.resolve(cache[part]); return api('lineDetail', { Username: username, part: part }).then(function (d) { cache[part] = d; return d; }); };
-        var fail = function (e) { body.innerHTML = '<div class="empty">' + esc(e.message || 'Could not load from Mobi.') + '</div>'; };
+        var fail = function (e) { body.innerHTML = '<div class="empty">' + esc(e.message || 'Could not load the data.') + '</div>'; };
         var show = function (t) {
           stopLive(); tab = t;
           $$('.ld-tab', m).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-ld') === t); });
-          body.innerHTML = '<div class="empty">Loading from Mobi…</div>';
+          body.innerHTML = '<div class="empty">Loading data…</div>';
           if (t === 'overview') load('overview').then(function (o) {
             var u14 = (o.usage_14d || []).map(function (x) { return { label: fmtDate(str(x.date).slice(0, 10)), r: num(x.quota), f: num(x.freequota) }; });
             var nb = o.next_bill_parts || {};
