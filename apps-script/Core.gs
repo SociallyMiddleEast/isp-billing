@@ -25,9 +25,12 @@ var CORE = (function () {
     Lines: ['Username', 'Name', 'Phone', 'Address', 'Service', 'Status', 'Expired', 'Expires', 'TodayGB', 'Used', 'LimitGB',
       'LastActivity', 'Uptime', 'Reseller', 'UpdatedAt', 'Created', 'IP', 'MAC'],
     Usage: ['Key', 'Date', 'Username', 'GB'],
+    LineInfo: ['Username', 'FullName', 'Mobile', 'Email', 'Nationality', 'Address', 'Region', 'Building', 'Latitude', 'Longitude',
+      'CableTag', 'Landline', 'LineType', 'LineID', 'TenantName', 'TenantPhone', 'Service', 'ExpiresOn', 'Created', 'Switch', 'Collector',
+      'Note', 'ImportedAt', 'UpdatedAt', 'UpdatedBy'],
     Log: ['Timestamp', 'User', 'Action', 'Details']
   };
-  var KEYS = { Users: 'Username', Plans: 'PlanID', Customers: 'CustomerID', Receipts: 'ReceiptID', Settings: 'Key', Lines: 'Username', Usage: 'Key' };
+  var KEYS = { Users: 'Username', Plans: 'PlanID', Customers: 'CustomerID', Receipts: 'ReceiptID', Settings: 'Key', Lines: 'Username', Usage: 'Key', LineInfo: 'Username' };
   var NUMERIC = ['MonthlyPrice', 'YearlyPrice', 'CustomPrice', 'Amount', 'AmountPaid', 'MonthlyCost'];
 
   var DEFAULT_SETTINGS = {
@@ -751,6 +754,38 @@ var CORE = (function () {
       LastActivity: l.LastActivity, Uptime: l.Uptime, UpdatedAt: l.UpdatedAt, Created: l.Created, history: hist, split: split };
   }
 
+  /* Line details: imported from the reseller panel once, then kept and edited in the app only. */
+  var LINEINFO_EDIT = ['FullName', 'Mobile', 'Email', 'Nationality', 'Address', 'Region', 'Building', 'Latitude', 'Longitude',
+    'CableTag', 'Landline', 'LineType', 'LineID', 'TenantName', 'TenantPhone', 'Switch', 'Collector', 'Note'];
+  function lineInfoGet(env, p, user) {
+    var u = str(p.Username); if (!u) throw fail('No line.');
+    var have = env.all('LineInfo').filter(function (x) { return lc(x.Username) === lc(u); })[0];
+    if (have) return have;
+    if (typeof env.radiusPart !== 'function') throw fail('This needs the latest Code.gs in Apps Script.');
+    if (!env.all('Lines').some(function (l) { return lc(l.Username) === lc(u); })) throw fail('Line not found. Sync first.');
+    var i = env.radiusPart('info', u) || {}, nz = function (v) { v = str(v); return /^(none|null)$/i.test(v) ? '' : v; };
+    var row = { Username: u, FullName: nz(i.shortname), Mobile: nz(i.phone), Email: nz(i.email), Nationality: nz(i.nationality), Address: nz(i.address),
+      Region: nz(i.region), Building: nz(i.building), Latitude: nz(i.latitude), Longitude: nz(i.longitude), CableTag: nz(i.cable_tag), Landline: nz(i.landline),
+      LineType: nz(i.line_type), LineID: nz(i.line_id), TenantName: nz(i.tenant_name), TenantPhone: nz(i.tenant_phone), Service: nz(i.service_name),
+      ExpiresOn: nz(i.service_expiry), Created: nz(i.date_created), Switch: nz(i.switch_name), Collector: nz(i.collector), Note: nz(i.note),
+      ImportedAt: env.now().toISOString(), UpdatedAt: '', UpdatedBy: '' };
+    env.insertMany('LineInfo', [row]);
+    log(env, user, 'lineInfoImport', u);
+    return row;
+  }
+  function lineInfoSave(env, p, user) {
+    var u = str(p.Username), x = p.info || {};
+    var have = env.all('LineInfo').filter(function (r) { return lc(r.Username) === lc(u); })[0];
+    if (!have) throw fail('Open the line once so its details are imported first.');
+    var lat = str(x.Latitude), lng = str(x.Longitude);
+    if ((lat && !isFinite(+lat)) || (lng && !isFinite(+lng))) throw fail('Latitude and longitude must be numbers, e.g. 33.9512 and 35.6731.');
+    var patch = { UpdatedAt: env.now().toISOString(), UpdatedBy: user.Username };
+    LINEINFO_EDIT.forEach(function (k) { if (x[k] !== undefined) patch[k] = str(x[k]).slice(0, 300); });
+    var res = env.update('LineInfo', have.Username, patch);
+    log(env, user, 'lineInfoSave', u);
+    return res;
+  }
+
   var ACTIONS = {
     bootstrap: { fn: bootstrap },
     collect: { fn: collect, write: true },
@@ -775,12 +810,15 @@ var CORE = (function () {
     radiusLines: { fn: radiusLines, admin: true },
     radiusLink: { fn: radiusLink, write: true, admin: true },
     radiusAdd: { fn: radiusAdd, write: true, admin: true },
-    lineDetail: { fn: function (env, p) {
+    lineDetail: { fn: function (env, p) {          // live parts only: quota and live graph
       if (typeof env.radiusPart !== 'function') throw fail('This needs the latest Code.gs in Apps Script.');
-      var u = str(p.Username); if (!u) throw fail('No line.');
+      var u = str(p.Username), part = str(p.part); if (!u) throw fail('No line.');
+      if (['quota', 'graph'].indexOf(part) < 0) throw fail('Unknown section.');
       if (!env.all('Lines').some(function (l) { return lc(l.Username) === lc(u); })) throw fail('Line not found. Sync first.');
-      return env.radiusPart(str(p.part), u);
+      return env.radiusPart(part, u);
     }, admin: true },
+    lineInfoGet: { fn: lineInfoGet, write: true, admin: true },
+    lineInfoSave: { fn: lineInfoSave, write: true, admin: true },
     lineInfo: { fn: function (env, p) { var c = findCustomer(env, p.CustomerID); if (!c) throw fail('Customer not found.'); return lineFor(env, c); }, admin: true }
   };
 
@@ -823,7 +861,7 @@ var CORE = (function () {
   }
 
   return {
-    VERSION: '2026-12-29e',
+    VERSION: '2026-12-29f',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, radiusSync: radiusSync, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,

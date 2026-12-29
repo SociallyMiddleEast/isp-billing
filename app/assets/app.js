@@ -919,7 +919,12 @@
     }).join('') + '</div><div class="ubars-ax"><span>' + esc(rows[0].label) + '</span><span>' + esc(rows[rows.length - 1].label) + '</span></div>' +
       '<div class="legend" style="margin-top:6px"><span><i style="background:#5b54f0"></i>Quota (internet &amp; apps)</span><span><i style="background:#1fa774"></i>Free quota (streaming)</span></div>';
   }
-  var LD_TABS = [['overview', 'Overview'], ['info', 'Info'], ['location', 'Location'], ['quota', 'Quota'], ['graph', 'Live graph'], ['invoices', 'Invoices'], ['counters', 'Counters'], ['refills', 'Refills']];
+  var LD_TABS = [['overview', 'Overview'], ['info', 'Info'], ['location', 'Location'], ['quota', 'Quota'], ['graph', 'Live graph'], ['invoices', 'Invoices']];
+  var LI_FIELDS = [
+    ['Customer details', [['FullName', 'Full name'], ['Mobile', 'Mobile'], ['Email', 'Email'], ['Nationality', 'Nationality'], ['Note', 'Note', 'textarea']]],
+    ['Line', [['LineType', 'Line type'], ['LineID', 'Line ID'], ['Landline', 'Landline'], ['CableTag', 'Cable tag'], ['Switch', 'Switch'], ['Collector', 'Collector'], ['TenantName', 'Tenant name'], ['TenantPhone', 'Tenant phone']]]
+  ];
+  var LOC_FIELDS = [['Address', 'Address'], ['Region', 'Region'], ['Building', 'Building'], ['Latitude', 'Latitude'], ['Longitude', 'Longitude']];
   function lineDetail(username, backTo) {
     var l = (S.lines || []).filter(function (x) { return x.Username === username; })[0] || { Username: username };
     var c = custOfLine(l), tab = 'overview', cache = {};
@@ -933,45 +938,61 @@
       footer: (backTo ? '<button class="btn" data-ld-back>Back</button>' : '') + '<span class="spacer"></span><button class="btn" data-close2>Close</button>',
       mount: function (m) {
         var body = $('#ld-body', m);
-        var load = function (part) { if (cache[part]) return Promise.resolve(cache[part]); return api('lineDetail', { Username: username, part: part }).then(function (d) { cache[part] = d; return d; }); };
+        var load = function (part) {
+          if (cache[part]) return Promise.resolve(cache[part]);
+          var call = part === 'info' ? api('lineInfoGet', { Username: username }) : api('lineDetail', { Username: username, part: part });
+          return call.then(function (d) { cache[part] = d; return d; });
+        };
+        var editForm = function (title, fields, info, after) {
+          return '<form class="card li-form" data-li-form><h3>' + esc(title) + '</h3>' + fields.map(function (grp) {
+            return '<div class="section-title">' + esc(grp[0]) + '</div><div class="grid2">' + grp[1].map(function (f) {
+              var v = esc(info[f[0]] || '');
+              return '<label class="field' + (f[2] === 'textarea' ? ' span2' : '') + '">' + esc(f[1]) + (f[2] === 'textarea' ? '<textarea name="' + f[0] + '">' + v + '</textarea>' : '<input name="' + f[0] + '" value="' + v + '"' + (/Latitude|Longitude/.test(f[0]) ? ' inputmode="decimal"' : '') + '>') + '</label>';
+            }).join('') + '</div>';
+          }).join('') + (after || '') +
+            '<div class="row-gap" style="margin-top:12px"><span class="small muted">' + (info.UpdatedAt ? 'Last edited ' + esc(fmtDT(info.UpdatedAt)) + (info.UpdatedBy ? ' by ' + esc(info.UpdatedBy) : '') : 'Imported ' + esc(fmtDT(info.ImportedAt))) + '</span><span class="spacer"></span><button class="btn primary" type="submit">Save</button></div></form>';
+        };
+        var bindForm = function () {
+          var f = $('[data-li-form]', m); if (!f) return;
+          f.onsubmit = function (e) {
+            e.preventDefault(); var b = $('button[type=submit]', f); b.disabled = true;
+            act('lineInfoSave', { Username: username, info: formData(f) }, 'Saved').then(function (res) { cache.info = res; show(tab); }, function () { b.disabled = false; });
+          };
+        };
         var fail = function (e) { body.innerHTML = '<div class="empty">' + esc(e.message || 'Could not load the data.') + '</div>'; };
         var show = function (t) {
           stopLive(); tab = t;
           $$('.ld-tab', m).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-ld') === t); });
           body.innerHTML = '<div class="empty">Loading data…</div>';
-          if (t === 'overview') load('overview').then(function (o) {
-            var u14 = (o.usage_14d || []).map(function (x) { return { label: fmtDate(str(x.date).slice(0, 10)), r: num(x.quota), f: num(x.freequota) }; });
-            var nb = o.next_bill_parts || {};
-            var tile = function (ic, color, label, value) { return '<div class="kpi has-ic"><div class="kpi-ic ' + color + '">' + icon(ic) + '</div><div class="label">' + esc(label) + '</div><div class="value" style="font-size:19px">' + value + '</div></div>'; };
-            body.innerHTML = '<div class="card"><div class="row-gap">' + (o.online ? '<span class="badge line-online">Online · ' + esc(fmtDur(o.session_duration)) + '</span>' : '<span class="badge line-offline">Offline</span>') +
-                (o.plan_name ? '<span class="badge claimed">' + esc(o.plan_name) + '</span>' : '') + '<span class="badge void">Expires in ' + esc(num(o.expires_in_days)) + 'd' + (num(o.grace_days) ? ' (+' + num(o.grace_days) + ' grace)' : '') + '</span>' +
-                (o.fup_throttled_now ? '<span class="badge held">Throttled now</span>' : '') + '</div>' +
-                '<div class="grid3" style="margin-top:12px">' + [['IP address', o.current_ip], ['MAC address', o.current_mac], ['Last seen', o.last_seen]].map(function (x) { return '<div><div class="small muted">' + x[0] + '</div><div class="num" style="font-weight:700;font-family:ui-monospace,monospace">' + esc(x[1] || '—') + '</div></div>'; }).join('') + '</div></div>' +
-              '<div class="kpis" style="margin:12px 0">' + tile('dash', 'violet', 'Quota used', gbText(o.quota_used_gb) + (num(o.quota_total_gb) ? ' <span class="small muted">of ' + num(o.quota_total_gb) + ' GB</span>' : '')) +
-                tile('trend', 'amber', 'Peak this cycle', gbText(o.peak_cycle_gb)) + tile('check', 'green', 'FUP level', 'Level ' + num(o.fup_level)) +
-                tile('wallet', 'sky', 'Balance', num(o.balance) ? money(o.balance) : 'Up to date') + '</div>' +
-              '<div class="card"><div class="grid2" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
-                '<div><div class="small muted">Quota</div><b>' + gbText(o.quota_today_gb) + ' today</b></div><div><div class="small muted">Peak quota</div><b>' + gbText(o.peak_today_gb) + ' today</b></div>' +
-                '<div><div class="small muted">FUP</div><b>' + num(o.fup_count_cycle) + ' events this cycle</b><div class="small" style="color:' + (o.fup_throttled_now ? 'var(--bad)' : 'var(--good)') + '">' + (o.fup_throttled_now ? 'Throttled' : 'Not throttled') + '</div></div>' +
-                '<div><div class="small muted">Billing (Mobi)</div><b>Next bill ' + money(o.next_bill) + '</b>' + (o.profit !== undefined && o.profit !== null ? '<div class="small" style="color:' + (num(o.profit) < 0 ? 'var(--bad)' : 'var(--good)') + '">Profit ' + money(o.profit) + '</div>' : '') + '</div></div></div>' +
-              (u14.length ? '<div class="card"><h3>Usage · last ' + u14.length + ' days</h3>' + pairBars(u14) + '</div>' : '') +
-              (function () {
-                var extra = [['Line type', o.line_type], ['Line ID', o.line_id], ['Landline', o.landline], ['ONT', o.ont], ['ONT serial', o.ont_serial], ['OLT', o.olt_vendor], ['FDB', [o.fdb_number, o.fdb_position].filter(Boolean).join(' / ')],
-                  ['Cable tag', o.cable_tag], ['Modem offer', o.modem_offer], ['Commitment', o.commitment_months ? o.commitment_months + ' months, ends ' + str(o.commitment_end) : ''], ['Tenant', [o.tenant_name, o.tenant_phone].filter(Boolean).join(' · ')],
-                  ['Bill parts', nb.plan !== undefined ? 'plan ' + money(nb.plan) + (num(nb.static) ? ' · static ' + money(nb.static) : '') + (num(nb.freetime) ? ' · free time ' + money(nb.freetime) : '') : '']];
-                return extra.some(function (x) { return str(x[1]); }) ? '<div class="card"><h3>Line</h3>' + kvRows(extra) + '</div>' : '';
-              })();
+          if (t === 'overview') load('info').then(function (i) {
+            var ln = (S.lines || []).filter(function (x) { return x.Username === username; })[0] || {};
+            var dl = daysLeft(ln.Expires);
+            var tile = function (ic, color, label, value) { return '<div class="kpi has-ic"><div class="kpi-ic ' + color + '">' + icon(ic) + '</div><div class="label">' + esc(label) + '</div><div class="value">' + value + '</div></div>'; };
+            body.innerHTML = '<div class="card"><div class="row-gap">' + lineBadge(ln.Status) + (ln.Status === 'Online' && ln.Uptime ? '<span class="small muted">connected ' + esc(ln.Uptime) + '</span>' : '') +
+                (ln.Service ? '<span class="badge claimed">' + esc(ln.Service) + '</span>' : '') + (dl !== null ? '<span class="badge void">' + (dl < 0 ? 'Expired ' + (-dl) + 'd ago' : 'Expires in ' + dl + 'd') + '</span>' : '') + '</div>' +
+                '<div class="grid3" style="margin-top:12px">' + [['IP address', ln.IP], ['MAC address', ln.MAC], ['Last seen', ln.LastActivity]].map(function (x) { return '<div><div class="small muted">' + x[0] + '</div><div style="font-weight:700;font-family:ui-monospace,monospace">' + esc(x[1] || '—') + '</div></div>'; }).join('') + '</div></div>' +
+              '<div class="kpis" style="margin:12px 0;grid-template-columns:repeat(3,minmax(0,1fr))">' + tile('dash', 'violet', 'Used today', gbText(ln.TodayGB) + (num(ln.LimitGB) ? ' <span class="small muted">of ' + num(ln.LimitGB) + ' GB</span>' : '')) +
+                tile('clock', 'amber', 'Expires', esc(str(ln.Expires).slice(0, 10) || '—')) + tile('user', 'sky', 'Line created', esc(str(ln.Created || i.Created).slice(0, 10) || '—')) + '</div>' +
+              '<div class="card"><h3>Usage · last 14 days</h3><div id="ld-u14"><div class="small muted">Loading data…</div></div></div>' +
+              '<div class="card"><h3>Customer &amp; line</h3>' + kvRows([['Full name', i.FullName], ['Mobile', i.Mobile], ['Address', [i.Address, i.Region, i.Building].filter(Boolean).join(', ')], ['Line type', i.LineType], ['Cable tag', i.CableTag], ['Switch', i.Switch], ['Note', i.Note]]) +
+                '<div class="small muted" style="margin-top:6px">Edit these in the Info and Location tabs.</div></div>';
+            load('quota').then(function (q) {
+              var box = $('#ld-u14', m); if (!box) return;
+              var rows = (q.dailyquota || []).slice(-14).map(function (x) { return { label: fmtDate(str(x.date).slice(0, 10)), r: num(x.quota), f: num(x.freequota) }; });
+              box.innerHTML = rows.length ? pairBars(rows) : '<div class="small muted">No usage yet.</div>';
+            }, function () { var box = $('#ld-u14', m); if (box) box.innerHTML = '<div class="small muted">Could not load the data.</div>'; });
           }, fail);
           else if (t === 'info' || t === 'location') load('info').then(function (i) {
-            if (t === 'info') body.innerHTML = '<div class="card"><h3>Login &amp; owner</h3>' + kvRows([['Username', i.username], ['Reseller', i.reseller], ['Created', i.date_created], ['Collector', i.collector]]) + '</div>' +
-              '<div class="card"><h3>Service &amp; subscription</h3>' + kvRows([['Service', i.service_name], ['Expires on', i.service_expiry], ['Due date', i.duedate], ['Price', i.price], ['Override price', i.override_price], ['Discount', num(i.discount) ? i.discount : ''], ['Switch', i.switch_name], ['Save MAC', i.save_mac ? 'Yes' : 'No'], ['Free time', i.freetime_enabled ? (i.freetime_active ? 'Active' : 'Enabled') + (i.freetime_expiry ? ' until ' + i.freetime_expiry : '') : '']]) + '</div>' +
-              '<div class="card"><h3>Customer details</h3>' + kvRows([['Full name', i.shortname], ['Mobile', i.phone], ['Email', i.email], ['Nationality', i.nationality], ['Address', i.address], ['Region', i.region], ['Building', i.building], ['Cable tag', i.cable_tag], ['Landline', i.landline], ['Line type', i.line_type], ['Line ID', i.line_id], ['Tenant', [i.tenant_name, i.tenant_phone].filter(Boolean).join(' · ')], ['Note', i.note]]) + '</div>';
-            else {
-              var lat = parseFloat(i.latitude), lng = parseFloat(i.longitude), has = isFinite(lat) && isFinite(lng) && (lat || lng);
-              body.innerHTML = '<div class="card"><h3>Location</h3>' + kvRows([['Address', i.address], ['Region', i.region], ['Building', i.building], ['Coordinates', has ? lat.toFixed(6) + ', ' + lng.toFixed(6) : '']]) +
-                (has ? '<div class="row-gap" style="margin-top:10px"><a class="btn sm primary" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + lat + ',' + lng + '">Open in Google Maps</a><a class="btn sm" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lng + '#map=18/' + lat + '/' + lng + '">OpenStreetMap</a></div>'
-                  : '<div class="small muted" style="margin-top:8px">No map position saved on Mobi for this line.</div>') + '</div>';
+            if (t === 'info') {
+              body.innerHTML = '<div class="card"><h3>Login &amp; service</h3>' + kvRows([['Username', i.Username], ['Service', i.Service], ['Expires on', i.ExpiresOn], ['Created', i.Created]]) +
+                '<div class="small muted" style="margin-top:6px">Imported once from the reseller panel. The details below are kept and edited here.</div></div>' + editForm('Info', LI_FIELDS, i);
+            } else {
+              var lat = parseFloat(i.Latitude), lng = parseFloat(i.Longitude), has = isFinite(lat) && isFinite(lng) && (lat || lng);
+              body.innerHTML = editForm('Location', [['Where the line is', LOC_FIELDS]], i,
+                has ? '<div class="row-gap" style="margin-top:10px"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + lat + ',' + lng + '">Open in Google Maps</a><span class="small muted">' + lat.toFixed(6) + ', ' + lng.toFixed(6) + '</span></div>'
+                  : '<div class="small muted" style="margin-top:8px">Tip: in Google Maps, long-press the house, copy the two numbers, and paste them as latitude and longitude.</div>');
             }
+            bindForm();
           }, fail);
           else if (t === 'quota') load('quota').then(function (q) {
             var mode = 'daily';
@@ -1018,13 +1039,19 @@
             };
             tick();
           }
-          else if (t === 'invoices') load('invoices').then(function (v) {
-            var tt = v.totals || {};
-            body.innerHTML = '<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="label">Invoices</div><div class="value">' + money(tt.invoices) + '</div></div><div class="kpi"><div class="label">Unpaid</div><div class="value">' + money(tt.unpaid) + '</div></div><div class="kpi"><div class="label">Due</div><div class="value">' + money(tt.due) + '</div></div></div>' +
-              '<div class="card" style="padding:0">' + genericTable(v.data) + '</div>';
-          }, fail);
-          else if (t === 'refills') load('refills').then(function (v) { body.innerHTML = '<div class="card" style="padding:0">' + genericTable(v.data) + '</div>'; }, fail);
-          else if (t === 'counters') body.innerHTML = '<div class="card"><div class="empty">No counters are set up on your Mobi account, so there’s nothing to show. If Mobi adds counters, they’ll appear on the Mobi page under Counters.<div style="margin-top:10px"><button class="btn sm" data-mobi-open="' + esc(username) + '">Open on Mobi</button></div></div></div>';
+          else if (t === 'invoices') {
+            var cust = custOfLine(l);
+            if (!cust) { body.innerHTML = '<div class="card"><div class="empty">This line isn’t linked to a customer, so there are no bills.</div></div>'; return; }
+            var rs = S.receipts.filter(function (r) { return r.CustomerID === cust.CustomerID; }).sort(function (a2, b2) { return str(b2.PeriodStart).localeCompare(str(a2.PeriodStart)); });
+            var unpaid = rs.filter(function (r) { return r.Status === 'Unpaid'; });
+            body.innerHTML = '<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="label">Bills</div><div class="value">' + rs.length + '</div></div>' +
+              '<div class="kpi"><div class="label">Paid</div><div class="value">' + money(sum(rs.filter(function (r) { return r.Status === 'Paid'; }), function (r) { return r.AmountPaid; })) + '</div></div>' +
+              '<div class="kpi"><div class="label">Outstanding</div><div class="value">' + money(sum(unpaid, function (r) { return r.Amount; })) + '</div></div></div>' +
+              '<div class="card" style="padding:0">' + (rs.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Period</th><th>No.</th><th class="right">Amount</th><th>Status</th><th>Paid</th></tr></thead><tbody>' + rs.map(function (r) {
+                return '<tr class="click" data-rcpt="' + esc(r.ReceiptID) + '"><td>' + esc(r.PeriodLabel) + '</td><td class="small muted">' + esc(r.ReceiptID) + '</td><td class="right num">' + money(r.Amount) + '</td><td>' + badge(r.Status) + '</td><td class="small muted">' + (r.Status === 'Paid' ? fmtDate(r.PaidAt) + ' · ' + esc(r.CollectedByName) : '') + '</td></tr>';
+              }).join('') + '</tbody></table></div>' : '<div class="empty">No bills yet.</div>') + '</div>';
+            on(body, 'click', '[data-rcpt]', function (e, tr) { stopLive(); showReceipt(tr.getAttribute('data-rcpt')); });
+          }
         };
         on(m, 'click', '[data-ld]', function (e, b) { show(b.getAttribute('data-ld')); });
         var back = $('[data-ld-back]', m); if (back) back.onclick = function () { stopLive(); backTo(); };
