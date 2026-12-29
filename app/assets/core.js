@@ -369,8 +369,8 @@ var CORE = (function () {
     if (!str(x.Name)) throw fail('Package name is required.');
     var plan = { Name: str(x.Name), Type: str(x.Type), Speed: str(x.Speed),
       MonthlyPrice: round2(num(x.MonthlyPrice)), YearlyPrice: round2(num(x.YearlyPrice)),
-      Description: str(x.Description), Active: activeFlag(x.Active) ? 'TRUE' : 'FALSE',
-      MonthlyCost: str(x.MonthlyCost) === '' ? '' : round2(num(x.MonthlyCost)) };
+      Description: str(x.Description), Active: activeFlag(x.Active) ? 'TRUE' : 'FALSE' };
+    if (x.MonthlyCost !== undefined) plan.MonthlyCost = str(x.MonthlyCost) === '' ? '' : round2(num(x.MonthlyCost));
     if (plan.MonthlyPrice <= 0 && plan.YearlyPrice <= 0) throw fail('Set a monthly or a yearly price.');
     var rows = env.all('Plans');
     if (str(x.PlanID) && rows.some(function (r) { return str(r.PlanID) === str(x.PlanID); })) {
