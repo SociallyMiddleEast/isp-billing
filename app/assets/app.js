@@ -883,6 +883,7 @@
   function openOnMobi(username) { window.open(MOBI + '/users/edit/' + encodeURIComponent(username), '_blank', 'noopener'); }
   document.addEventListener('click', function (e) {
     var r = e.target.closest && e.target.closest('[data-mobi-renew]'); if (r) { e.preventDefault(); e.stopPropagation(); return renewOnMobi(r.getAttribute('data-mobi-renew')); }
+    var se = e.target.closest && e.target.closest('[data-mobi-sessions]'); if (se) { e.preventDefault(); e.stopPropagation(); return window.open(MOBI + '/users/' + encodeURIComponent(se.getAttribute('data-mobi-sessions')) + '/sessions', '_blank', 'noopener'); }
     var o = e.target.closest && e.target.closest('[data-mobi-open]'); if (o) { e.preventDefault(); e.stopPropagation(); return openOnMobi(o.getAttribute('data-mobi-open')); }
   }, true);
   function renewBtns(username, compact) {
@@ -956,7 +957,7 @@
         k('Online now', lines.filter(function (l) { return l.Status === 'Online'; }).length, '') +
         k('Expiring in 3 days', soon.length, lines.filter(function (l) { return l.Status === 'Expired'; }).length + ' already expired') +
         k('Linked to customers', linked + ' / ' + lines.length, noLine.length + ' active customers have no line') + '</div>' +
-        '<div class="toolbar"><input type="search" id="l-q" placeholder="Search line, name, phone, village…" value="' + esc(f.lQ || '') + '">' +
+        '<div class="toolbar"><input type="search" id="l-q" placeholder="Search line, name, phone, village, IP, MAC…" value="' + esc(f.lQ || '') + '">' +
         '<div class="chips" id="l-f">' + ['All', 'Online', 'Expiring', 'Expired', 'Not linked', 'Package differs', 'Customers without line'].map(function (s) {
           return '<button class="chip' + (f.lFilter === s ? ' on' : '') + '" data-f="' + s + '">' + s + '</button>'; }).join('') + '</div></div>' +
         '<div class="card" style="padding:0"><div class="table-wrap"><table class="table"><thead id="l-head"></thead><tbody id="l-body"></tbody></table></div></div>';
@@ -979,7 +980,7 @@
           if (f.lFilter === 'Expiring' && !(n !== null && n >= 0 && n <= 3)) return false;
           if (f.lFilter === 'Not linked' && c) return false;
           if (f.lFilter === 'Package differs') { var pp = c && plan(c.PlanID); if (!pp || str(pp.Name).toLowerCase() === str(l.Service).toLowerCase()) return false; }
-          return match(l.Username + ' ' + l.Name + ' ' + l.Phone + ' ' + l.Address + ' ' + (c ? c.FullName : ''));
+          return match(l.Username + ' ' + l.Name + ' ' + l.Phone + ' ' + l.Address + ' ' + str(l.IP) + ' ' + str(l.MAC) + ' ' + (c ? c.FullName : ''));
         });
         if (f.lFilter === 'Expiring') rows.sort(function (a, b) { return str(a.Expires).localeCompare(str(b.Expires)); });
         $('#l-body').innerHTML = rows.length ? rows.slice(0, 400).map(function (l) {
@@ -1119,7 +1120,11 @@
           if (!l) return '<div class="row-gap"><span class="small">Line <b>' + esc(c.RadiusUser) + '</b>, not in the last sync.</span><span class="spacer"></span>' + renewBtns(c.RadiusUser) + '<button class="btn sm" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>';
           return '<div class="row-gap">' + lineBadge(l.Status) + '<b>' + esc(l.Username) + '</b><span class="small muted">' + esc(l.Service) + '</span>' + (p && str(l.Service) && str(l.Service).toLowerCase() !== str(p.Name).toLowerCase() ? '<span class="badge unpaid" title="The reseller line and the package in the app are different">Package in app: ' + esc(p.Name) + '</span>' : '') + '<span class="spacer"></span>' + renewBtns(l.Username) + '<button class="btn sm ghost" data-linkline>Change</button><button class="btn sm ghost" data-unlink>Unlink</button></div>' +
             '<dl class="kv" style="margin-top:8px"><dt>Today</dt><dd>' + gbText(l.TodayGB) + (num(l.LimitGB) ? ' of ' + num(l.LimitGB) + ' GB' : '') + '</dd><dt>Expires</dt><dd>' + esc(str(l.Expires)) + ' · ' + expiryText(l.Expires) + '</dd>' +
-            (l.LastActivity ? '<dt>Last activity</dt><dd>' + esc(l.LastActivity) + '</dd>' : '') + '</dl><div id="cd-hist" class="small muted">Loading usage…</div>';
+            (l.LastActivity ? '<dt>Last activity</dt><dd>' + esc(l.LastActivity) + (l.Uptime ? ' · up ' + esc(l.Uptime) : '') + '</dd>' : '') +
+            (l.Created ? '<dt>Line created</dt><dd>' + esc(l.Created) + '</dd>' : '') +
+            (l.IP ? '<dt>IP address</dt><dd class="num">' + esc(l.IP) + '</dd>' : '') +
+            (l.MAC ? '<dt>MAC address</dt><dd class="num">' + esc(l.MAC) + '</dd>' : '') + '</dl>' +
+            '<div class="row-gap" style="margin-top:6px"><button class="btn sm" data-mobi-sessions="' + esc(l.Username) + '">View sessions on Mobi</button></div><div id="cd-hist" class="small muted">Loading usage…</div>';
         })() + '</div>' +
         '<div class="section-title">Online account</div><div class="row-gap">' +
         (CORE.isTrue(c.PortalEnabled) ? '<span class="badge paid">On</span><span class="small">Logs in with <b>' + esc(c.CustomerID) + '</b>' + (c.Phone ? ' or <b>' + esc(c.Phone) + '</b>' : '') + '</span>' : '<span class="badge void">Off</span><span class="small muted">The customer can’t log in yet.</span>') +

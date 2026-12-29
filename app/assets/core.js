@@ -23,7 +23,7 @@ var CORE = (function () {
       'NotifiedAt', 'NotifiedBy', 'ClaimMethod', 'ClaimRef', 'ClaimAmount', 'ClaimAt', 'ClaimNote'],
     Settings: ['Key', 'Value'],
     Lines: ['Username', 'Name', 'Phone', 'Address', 'Service', 'Status', 'Expired', 'Expires', 'TodayGB', 'Used', 'LimitGB',
-      'LastActivity', 'Uptime', 'Reseller', 'UpdatedAt'],
+      'LastActivity', 'Uptime', 'Reseller', 'UpdatedAt', 'Created', 'IP', 'MAC'],
     Usage: ['Key', 'Date', 'Username', 'GB'],
     Log: ['Timestamp', 'User', 'Action', 'Details']
   };
@@ -677,7 +677,7 @@ var CORE = (function () {
       return { Username: str(r.username), Name: str(r.shortname), Phone: cleanPhone(r.phone), Address: str(r.address),
         Service: str(r.servicename), Status: lineStatus(r), Expired: num(r.expired) ? 'TRUE' : '', Expires: str(r.expire_datetime),
         TodayGB: gb(r.dailyquota), Used: used, LimitGB: lim, LastActivity: str(r.last_act), Uptime: str(r.uptime),
-        Reseller: str(r.resellername), UpdatedAt: stamp };
+        Reseller: str(r.resellername), UpdatedAt: stamp, Created: str(r.created_datetime), IP: str(r.ip), MAC: str(r.macaddr) };
     });
     env.replaceAll('Lines', lines);
     // daily usage history: one row per line per day (latest reading of the day wins), kept ~120 days
@@ -728,7 +728,7 @@ var CORE = (function () {
       .map(function (x) { return { Date: str(x.Date), GB: num(x.GB) }; })
       .sort(function (a, b) { return a.Date.localeCompare(b.Date); }).slice(-30);
     return { Service: l.Service, Status: l.Status, Expires: l.Expires, TodayGB: num(l.TodayGB), Used: l.Used, LimitGB: num(l.LimitGB),
-      LastActivity: l.LastActivity, Uptime: l.Uptime, UpdatedAt: l.UpdatedAt, history: hist };
+      LastActivity: l.LastActivity, Uptime: l.Uptime, UpdatedAt: l.UpdatedAt, Created: l.Created, history: hist };
   }
 
   var ACTIONS = {
@@ -797,7 +797,7 @@ var CORE = (function () {
   }
 
   return {
-    VERSION: '2026-12-29b',
+    VERSION: '2026-12-29c',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, radiusSync: radiusSync, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,
