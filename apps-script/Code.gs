@@ -177,6 +177,17 @@ function radiusUsers_() {
   return out;
 }
 
+/** One line's daily / monthly usage split (regular, free streaming, peak). Cached 10 minutes. */
+function radiusQuota_(username) {
+  var cache = CacheService.getScriptCache(), key = 'rq_' + String(username).toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+  var hit = cache.get(key); if (hit) return JSON.parse(hit);
+  var j = radiusGet_(radiusConf_(), '/api/user/quota/?username=' + encodeURIComponent(username));
+  var b = j.body || j, pick = function (a) { return (a || []).map(function (x) { return { date: String(x.date || ''), quota: Number(x.quota) || 0, free: Number(x.freequota) || 0, peak: Number(x.peak_quota) || 0 }; }); };
+  var out = { daily: pick(b.dailyquota), monthly: pick(b.monthlyquota) };
+  var txt = JSON.stringify(out); if (txt.length < 90000) cache.put(key, txt, 600);
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 
 function SheetEnv_() {
@@ -314,6 +325,7 @@ function SheetEnv_() {
     now: function () { return new Date(); },
     tz: tz,
     radiusUsers: function () { return radiusUsers_(); },
+    radiusQuota: function (u) { return radiusQuota_(u); },
     replaceAll: function (table, objs) {
       var t = open(table), sh = t.sh, schema = CORE.SCHEMA[table];
       var last = sh.getLastRow();

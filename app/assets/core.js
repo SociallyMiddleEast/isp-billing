@@ -727,8 +727,18 @@ var CORE = (function () {
     var hist = env.all('Usage').filter(function (x) { return lc(x.Username) === u; })
       .map(function (x) { return { Date: str(x.Date), GB: num(x.GB) }; })
       .sort(function (a, b) { return a.Date.localeCompare(b.Date); }).slice(-30);
+    var split = null;
+    if (typeof env.radiusQuota === 'function') {
+      try {
+        var q = env.radiusQuota(l.Username), r2 = function (n) { return Math.round(num(n) * 100) / 100; };
+        split = {
+          daily: (q.daily || []).slice(-31).map(function (d) { return { Date: str(d.date).slice(0, 10), GB: r2(d.quota), FreeGB: r2(d.free), PeakGB: r2(d.peak) }; }),
+          monthly: (q.monthly || []).slice(-12).map(function (d) { return { Month: str(d.date).slice(0, 7), GB: r2(d.quota), FreeGB: r2(d.free), PeakGB: r2(d.peak) }; })
+        };
+      } catch (e) { split = null; }
+    }
     return { Service: l.Service, Status: l.Status, Expires: l.Expires, TodayGB: num(l.TodayGB), Used: l.Used, LimitGB: num(l.LimitGB),
-      LastActivity: l.LastActivity, Uptime: l.Uptime, UpdatedAt: l.UpdatedAt, Created: l.Created, history: hist };
+      LastActivity: l.LastActivity, Uptime: l.Uptime, UpdatedAt: l.UpdatedAt, Created: l.Created, history: hist, split: split };
   }
 
   var ACTIONS = {
@@ -797,7 +807,7 @@ var CORE = (function () {
   }
 
   return {
-    VERSION: '2026-12-29c',
+    VERSION: '2026-12-29d',
     SCHEMA: SCHEMA, KEYS: KEYS, NUMERIC: NUMERIC, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     handle: handle, ensureDefaults: ensureDefaults, radiusSync: radiusSync, generateReceipts: generateReceipts, getSettings: getSettings,
     periodFor: periodFor, monthKey: monthKey, dateKey: dateKey, monthLabel: monthLabel, shortMonth: shortMonth,

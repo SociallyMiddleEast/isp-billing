@@ -352,3 +352,7 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 }
 input[type=search] { background: #fff; border-color: #e1e4ee; }
 .modal input[type=search], .card input[type=search] { background: #f6f7fb; border-color: transparent; }
+.ubars.split { height: 90px; gap: 3px; }
+.ubars.split .ub { gap: 1px; }
+.ubars.split .ub i { flex: 1; width: auto; }
+.ubars.split .ub i.r { background: #5b54f0; } .ubars.split .ub i.f { background: #1fa774; }

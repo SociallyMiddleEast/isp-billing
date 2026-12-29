@@ -890,6 +890,15 @@
     return '<button class="btn sm primary" data-mobi-renew="' + esc(username || '') + '" title="Opens pi.mobi.net.lb; the username is copied for the search box">' + icon('refresh') + '<span>' + (compact ? 'Renew' : 'Renew on Mobi') + '</span></button>' +
       (username && !compact ? '<button class="btn sm" data-mobi-open="' + esc(username) + '">Open on Mobi</button>' : '');
   }
+  function splitBars(sp) {
+    var d = sp.daily.slice(-30), mon = (sp.monthly || [])[(sp.monthly || []).length - 1];
+    var max = Math.max.apply(null, d.map(function (x) { return Math.max(num(x.GB), num(x.FreeGB)); }).concat([0.01]));
+    return (mon ? '<div class="small" style="margin:8px 0 4px">This month: <b>' + gbText(num(mon.GB) + num(mon.FreeGB)) + '</b>, of which <b style="color:#5b54f0">' + gbText(mon.GB) + '</b> internet &amp; apps and <b style="color:#1a8a62">' + gbText(mon.FreeGB) + '</b> streaming (free)</div>' : '') +
+      '<div class="ubars split">' + d.map(function (x) {
+        return '<div class="ub" title="' + esc(x.Date + ': ' + gbText(x.GB) + ' internet, ' + gbText(x.FreeGB) + ' streaming') + '"><i class="r" style="height:' + Math.max(2, num(x.GB) / max * 100) + '%"></i><i class="f" style="height:' + Math.max(2, num(x.FreeGB) / max * 100) + '%"></i></div>';
+      }).join('') + '</div><div class="ubars-ax"><span>' + esc(fmtDate(d[0].Date)) + '</span><span>' + esc(fmtDate(d[d.length - 1].Date)) + '</span></div>' +
+      '<div class="legend" style="margin-top:6px"><span><i style="background:#5b54f0"></i>Internet &amp; apps</span><span><i style="background:#1fa774"></i>Streaming (Netflix, Shahid, Cablevision)</span></div>';
+  }
   function lineOf(c) { var u = str(c && c.RadiusUser).toLowerCase(); return u ? (S.lines || []).filter(function (l) { return str(l.Username).toLowerCase() === u; })[0] || null : null; }
   function custOfLine(l) { var u = str(l.Username).toLowerCase(); return S.customers.filter(function (c) { return str(c.RadiusUser).toLowerCase() === u; })[0] || null; }
   function daysLeft(exp) {
@@ -1144,7 +1153,8 @@
         };
         if ($('#cd-hist', m)) api('lineInfo', { CustomerID: c.CustomerID }).then(function (info) {
           var box = $('#cd-hist', m); if (!box) return;
-          box.innerHTML = info && info.history && info.history.length ? usageBars(info.history) : 'Usage history starts with the next sync.';
+          box.innerHTML = info && info.split && info.split.daily && info.split.daily.length ? splitBars(info.split)
+            : info && info.history && info.history.length ? usageBars(info.history) : 'Usage history starts with the next sync.';
         }).catch(function () { var box = $('#cd-hist', m); if (box) box.textContent = ''; });
         $('[data-rec]', m).onclick = function () {
           openModal({
